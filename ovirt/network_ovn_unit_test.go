@@ -97,3 +97,17 @@ func TestAddressForFloatingIP(t *testing.T) {
 		}
 	}
 }
+
+// An import does not know the target. It must not differ from a floating IP without one.
+func TestReadFloatingIPTargetImport(t *testing.T) {
+	d := resourceOvirtFloatingIP(&providerContext{}).Data(nil)
+	d.SetId("f1")
+	if err := readFloatingIPTarget(t.Context(), nil, d, nil, &sdn.FloatingIP{ID: "f1", PortID: "p1", PortIP: "10.0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"vm_id", "nic_name", "nic_ip_address", "load_balancer_id"} {
+		if value, ok := d.State().Attributes[key]; ok {
+			t.Errorf("%s is set to %q", key, value)
+		}
+	}
+}
