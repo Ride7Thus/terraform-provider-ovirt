@@ -89,6 +89,6 @@ ovirt-provider-ovn behind it is temporary and is to be replaced by an own API, w
 | OVN-3 | written | Fixed IP addresses of vNICs |
 | OVN-4 | written | `ovirt_router` with interfaces, routes and an external gateway |
 | OVN-5 | written | `ovirt_floating_ip`, given to a vNIC |
-| OVN-6 | open | Load balancer with listeners, pools, members and health monitors |
+| OVN-6 | written | `ovirt_load_balancer` with listeners, members and health checks, floating IPs for it |
 | OVN-7 | open | Data sources of the objects above and of the network providers |
 | OVN-8 | open | Default network provider of `ovirt_cluster` |

@@ -108,6 +108,56 @@ type FloatingIP struct {
 	PortID string
 }
 
+// LoadBalancer is an address whose listeners distribute connections.
+type LoadBalancer struct {
+	ID          string
+	Name        string
+	Description string
+	SubnetID    string
+	// IP is empty in a request for any free address.
+	IP string
+	// PortID is for floating IPs.
+	PortID string
+}
+
+// Protocols of listeners.
+const (
+	TCP  = "tcp"
+	UDP  = "udp"
+	SCTP = "sctp"
+)
+
+// Listener distributes the connections to one port of a load balancer to its members.
+type Listener struct {
+	ID             string
+	LoadBalancerID string
+	Name           string
+	Description    string
+	Protocol       string
+	Port           int
+	// HealthCheck is nil if all members get connections, whatever their state is.
+	HealthCheck *HealthCheck
+}
+
+// HealthCheck connects to the members, times are in seconds.
+type HealthCheck struct {
+	Interval, Timeout int
+	// Healthy and Unhealthy are the numbers of results in a row that change the state.
+	Healthy, Unhealthy int
+}
+
+type Member struct {
+	ID         string
+	ListenerID string
+	Name       string
+	Address    string
+	Port       int
+	// SubnetID is empty in a request for the subnet that contains the address.
+	SubnetID string
+	// Enabled members get connections.
+	Enabled bool
+}
+
 // Backend is the API of a network provider. Create and Update methods return the
 // object as it is afterwards.
 type Backend interface {
@@ -156,4 +206,22 @@ type Backend interface {
 	// UpdateFloatingIP can change the description and the port.
 	UpdateFloatingIP(ctx context.Context, floatingIP FloatingIP) (*FloatingIP, error)
 	DeleteFloatingIP(ctx context.Context, id string) error
+
+	LoadBalancer(ctx context.Context, id string) (*LoadBalancer, error)
+	CreateLoadBalancer(ctx context.Context, balancer LoadBalancer) (*LoadBalancer, error)
+	// UpdateLoadBalancer can change the name and the description.
+	UpdateLoadBalancer(ctx context.Context, balancer LoadBalancer) (*LoadBalancer, error)
+	DeleteLoadBalancer(ctx context.Context, id string) error
+
+	Listener(ctx context.Context, id string) (*Listener, error)
+	CreateListener(ctx context.Context, listener Listener) (*Listener, error)
+	// UpdateListener can change the name, the description and the health check.
+	UpdateListener(ctx context.Context, listener Listener) (*Listener, error)
+	DeleteListener(ctx context.Context, id string) error
+
+	Member(ctx context.Context, listenerID, id string) (*Member, error)
+	CreateMember(ctx context.Context, member Member) (*Member, error)
+	// UpdateMember can change the name and Enabled.
+	UpdateMember(ctx context.Context, member Member) (*Member, error)
+	DeleteMember(ctx context.Context, listenerID, id string) error
 }

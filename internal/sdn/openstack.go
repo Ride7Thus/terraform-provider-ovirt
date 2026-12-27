@@ -3,6 +3,7 @@ package sdn
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -31,6 +32,8 @@ type OpenStackConfig struct {
 
 type openStack struct {
 	network *gophercloud.ServiceClient
+	// balancer is nil if the network provider has no load balancers.
+	balancer *gophercloud.ServiceClient
 }
 
 // NewOpenStack logs in to the OpenStack compatible API of a network provider.
@@ -56,7 +59,14 @@ func NewOpenStack(ctx context.Context, config OpenStackConfig) (Backend, error) 
 	if err != nil {
 		return nil, err
 	}
-	return &openStack{network: network}, nil
+	balancer, err := openstack.NewLoadBalancerV2(client, gophercloud.EndpointOpts{})
+	var missing *gophercloud.ErrEndpointNotFound
+	if errors.As(err, &missing) {
+		balancer = nil
+	} else if err != nil {
+		return nil, err
+	}
+	return &openStack{network, balancer}, nil
 }
 
 func translate(err error) error {

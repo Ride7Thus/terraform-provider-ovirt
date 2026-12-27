@@ -1,9 +1,10 @@
 # ovirt\_floating\_ip
 
-Manages an address of an external network. It can be given to a vNIC of a VM in a network behind a [router](router.md).
+Manages an address of an external network. It can be given to a vNIC of a VM or to a
+[load balancer](load_balancer.md) in a network behind a [router](router.md).
 
-Needs `legacy_network = false` in the [provider configuration](../index.md#legacy_network). For an address that is given to a
-vNIC, the network provider needs a gateway chassis: `ovn-gateway-chassis` in the configuration of `ovirt-provider-ovn`.
+Needs `legacy_network = false` in the [provider configuration](../index.md#legacy_network). For an address that is in use, the
+network provider needs a gateway chassis: `ovn-gateway-chassis` in the configuration of `ovirt-provider-ovn`.
 
 ## Example Usage
 
@@ -17,8 +18,8 @@ resource "ovirt_floating_ip" "web" {
 }
 ```
 
-`depends_on` is necessary: the network of the vNIC has to be connected to the router first, and it cannot be disconnected while
-the vNIC has the address.
+`depends_on` is necessary: the network of the vNIC or load balancer has to be connected to the router first, and it cannot be
+disconnected while the address is in use.
 
 ## Argument Reference
 
@@ -27,6 +28,7 @@ the vNIC has the address.
 * `description` - (Optional) A description of the address.
 * `vm_id` - (Optional) The ID of the VM that gets the address. Without it, the address is only reserved.
 * `nic_name` - (Optional) The name of the vNIC of the VM. Required with `vm_id`.
+* `load_balancer_id` - (Optional) The ID of the load balancer that gets the address. Conflicts with `vm_id`.
 
 ## Attributes Reference
 
@@ -39,4 +41,4 @@ the vNIC has the address.
 $ terraform import ovirt_floating_ip.web <id>
 ```
 
-The VM is not known after an import. The next apply sets it, that does not interrupt connections.
+The VM or load balancer is not known after an import. The next apply sets it, that does not interrupt connections.

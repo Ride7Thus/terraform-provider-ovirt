@@ -14,7 +14,7 @@ import (
 
 func resourceOvirtFloatingIP(c *providerContext) *schema.Resource {
 	return &schema.Resource{
-		Description:          "An address of an external network for a vNIC in an OVN network behind an ovirt_router.",
+		Description:          "An address of an external network for a vNIC or a load balancer in an OVN network behind an ovirt_router.",
 		CreateWithoutTimeout: withContext(c.resourceOvirtFloatingIPCreate),
 		ReadWithoutTimeout:   withContext(c.resourceOvirtFloatingIPRead),
 		UpdateWithoutTimeout: withContext(c.resourceOvirtFloatingIPUpdate),
@@ -54,6 +54,12 @@ func resourceOvirtFloatingIP(c *providerContext) *schema.Resource {
 				RequiredWith: []string{"vm_id"},
 				Description:  "Name of the vNIC of the VM",
 			},
+			"load_balancer_id": {
+				Type:          schema.TypeString,
+				Optional:      true,
+				ConflictsWith: []string{"vm_id"},
+				Description:   "ID of the ovirt_load_balancer that gets the address",
+			},
 			"network_provider_id": {
 				Type:     schema.TypeString,
 				Computed: true,
@@ -62,9 +68,20 @@ func resourceOvirtFloatingIP(c *providerContext) *schema.Resource {
 	}
 }
 
-// floatingIPPort returns the port of the configured vNIC, or an empty ID. A vNIC that
+// floatingIPPort returns the port of the configured target, or an empty ID. A vNIC that
 // was never in use gets its port now, the engine takes it at the start of the VM.
 func (c *providerContext) floatingIPPort(ctx context.Context, conn *ovirtsdk4.Connection, d *schema.ResourceData, providerID string) (string, error) {
+	if id := d.Get("load_balancer_id").(string); id != "" {
+		backend, _, err := c.networkBackend(ctx, conn, providerID)
+		if err != nil {
+			return "", err
+		}
+		balancer, err := backend.LoadBalancer(ctx, id)
+		if err != nil {
+			return "", fmt.Errorf("load balancer %s: %w", id, err)
+		}
+		return balancer.PortID, nil
+	}
 	vmID, name := d.Get("vm_id").(string), d.Get("nic_name").(string)
 	if vmID == "" {
 		return "", nil
@@ -143,6 +160,7 @@ func (c *providerContext) resourceOvirtFloatingIPRead(ctx context.Context, d *sc
 	if !attached {
 		d.Set("vm_id", "")
 		d.Set("nic_name", "")
+		d.Set("load_balancer_id", "")
 	}
 	d.Set("network_provider_id", providerID)
 	d.Set("network_id", networkID)
@@ -150,12 +168,19 @@ func (c *providerContext) resourceOvirtFloatingIPRead(ctx context.Context, d *sc
 	return d.Set("description", floatingIP.Description)
 }
 
-// isFloatingIPAttached tells if the vNIC in the state has the address. The VM of
+// isFloatingIPAttached tells if the vNIC or load balancer in the state has the address. The VM of
 // another one is not known: a port has only the ID of the vNIC.
 func isFloatingIPAttached(ctx context.Context, conn *ovirtsdk4.Connection, d *schema.ResourceData, backend sdn.Backend, floatingIP *sdn.FloatingIP) (bool, error) {
-	vmID := d.Get("vm_id").(string)
-	if vmID == "" || floatingIP.PortID == "" {
+	vmID, balancerID := d.Get("vm_id").(string), d.Get("load_balancer_id").(string)
+	if floatingIP.PortID == "" || vmID == "" && balancerID == "" {
 		return false, nil
+	}
+	if balancerID != "" {
+		balancer, err := backend.LoadBalancer(ctx, balancerID)
+		if errors.Is(err, sdn.ErrNotFound) {
+			return false, nil
+		}
+		return err == nil && balancer.PortID == floatingIP.PortID, err
 	}
 	ids, err := vmNICIDs(conn, vmID)
 	if isNotFound(err) {

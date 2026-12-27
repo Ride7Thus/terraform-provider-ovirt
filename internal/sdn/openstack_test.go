@@ -20,6 +20,11 @@ type request struct {
 // fakeAPI logs in everybody and answers the other requests with replies.
 func fakeAPI(t *testing.T, replies map[string]string) (Backend, func() []request) {
 	t.Helper()
+	return fakeAPIOf(t, "load-balancer", replies)
+}
+
+func fakeAPIOf(t *testing.T, balancerType string, replies map[string]string) (Backend, func() []request) {
+	t.Helper()
 	var mu sync.Mutex
 	var requests []request
 	var server *httptest.Server
@@ -27,7 +32,8 @@ func fakeAPI(t *testing.T, replies map[string]string) (Backend, func() []request
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/v2.0/tokens" {
 			fmt.Fprintf(w, `{"access":{"token":{"id":"t","expires":"2100-01-01T00:00:00Z"},"serviceCatalog":[
-				{"type":"network","name":"neutron","endpoints":[{"publicURL":"%s/","region":"RegionOne"}]}]}}`, server.URL)
+				{"type":"network","name":"neutron","endpoints":[{"publicURL":"%[1]s/","region":"RegionOne"}]},
+				{"type":"%[2]s","name":"octavia","endpoints":[{"publicURL":"%[1]s/","region":"RegionOne"}]}]}}`, server.URL, balancerType)
 			return
 		}
 		if r.URL.Path == "/" {
@@ -303,5 +309,107 @@ func TestFloatingIP(t *testing.T) {
 		if !reflect.DeepEqual(r.Body["floatingip"], any(want[i])) {
 			t.Errorf("request %d is %v, want %v", i, r.Body["floatingip"], want[i])
 		}
+	}
+}
+
+func TestLoadBalancer(t *testing.T) {
+	const lb = "/v2.0/lbaas/"
+	listener := `{"listener":{"id":"l1","name":"web","description":"","protocol":"TCP","protocol_port":80,"default_pool_id":"p1","loadbalancers":[{"id":"b1"}]}}`
+	member := `{"member":{"id":"m1","name":"a","address":"10.0.0.9","protocol_port":8080,"subnet_id":"s1","admin_state_up":true}}`
+	balancer := `{"loadbalancer":{"id":"b1","name":"b","vip_subnet_id":"s1","vip_address":"10.0.0.5","vip_port_id":"vp"}}`
+	monitor := `{"healthmonitor":{"id":"h1","type":"TCP","delay":5,"timeout":3,"max_retries":2,"max_retries_down":4}}`
+	backend, requests := fakeAPI(t, map[string]string{
+		"POST " + lb + "loadbalancers":       balancer,
+		"POST " + lb + "listeners":           listener,
+		"GET " + lb + "listeners/l1":         listener,
+		"PUT " + lb + "listeners/l1":         listener,
+		"DELETE " + lb + "listeners/l1":      "",
+		"GET " + lb + "pools/p1":             `{"pool":{"id":"p1","healthmonitor_id":"h1"}}`,
+		"DELETE " + lb + "pools/p1":          "",
+		"GET " + lb + "healthmonitors/h1":    monitor,
+		"PUT " + lb + "healthmonitors/h1":    monitor,
+		"DELETE " + lb + "healthmonitors/h1": "",
+		"POST " + lb + "pools/p1/members":    member,
+		"PUT " + lb + "pools/p1/members/m1":  member,
+	})
+	// changes returns the requests since the last call that change something.
+	seen := 0
+	changes := func() []request {
+		var result []request
+		for _, r := range requests()[seen:] {
+			seen++
+			if r.Method != http.MethodGet {
+				result = append(result, r)
+			}
+		}
+		return result
+	}
+	check := func(want ...request) {
+		t.Helper()
+		if got := changes(); !reflect.DeepEqual(got, want) {
+			t.Errorf("got the requests\n%v, want\n%v", got, want)
+		}
+	}
+
+	b, err := backend.CreateLoadBalancer(t.Context(), LoadBalancer{Name: "b", SubnetID: "s1"})
+	if err != nil || *b != (LoadBalancer{ID: "b1", Name: "b", SubnetID: "s1", IP: "10.0.0.5", PortID: "vp"}) {
+		t.Fatalf("got %+v, %v", b, err)
+	}
+	check(request{"POST", lb + "loadbalancers", map[string]any{"loadbalancer": map[string]any{"name": "b", "description": "", "vip_subnet_id": "s1"}}})
+
+	health := &HealthCheck{5, 3, 2, 4}
+	timing := map[string]any{"delay": 5.0, "timeout": 3.0, "max_retries": 2.0, "max_retries_down": 4.0}
+	full := Listener{ID: "l1", LoadBalancerID: "b1", Name: "web", Protocol: TCP, Port: 80, HealthCheck: health}
+	l, err := backend.CreateListener(t.Context(), full)
+	if err != nil || l.ID != "l1" {
+		t.Fatalf("got %+v, %v", l, err)
+	}
+	withType := map[string]any{"type": "TCP"}
+	for k, v := range timing {
+		withType[k] = v
+	}
+	check(request{"POST", lb + "listeners", map[string]any{"listener": map[string]any{
+		"loadbalancer_id": "b1", "name": "web", "description": "", "protocol": "TCP", "protocol_port": 80.0,
+		"default_pool": map[string]any{"name": "web", "protocol": "TCP", "lb_algorithm": "SOURCE_IP_PORT", "healthmonitor": withType}}}})
+
+	if l, err = backend.Listener(t.Context(), "l1"); err != nil || !reflect.DeepEqual(*l, full) {
+		t.Errorf("got %+v, %v", l, err)
+	}
+	named := request{"PUT", lb + "listeners/l1", map[string]any{"listener": map[string]any{"name": "web", "description": ""}}}
+	if _, err := backend.UpdateListener(t.Context(), full); err != nil {
+		t.Error(err)
+	}
+	check(named, request{"PUT", lb + "healthmonitors/h1", map[string]any{"healthmonitor": timing}})
+	full.HealthCheck = nil
+	if _, err := backend.UpdateListener(t.Context(), full); err != nil {
+		t.Error(err)
+	}
+	check(named, request{"DELETE", lb + "healthmonitors/h1", nil})
+
+	m, err := backend.CreateMember(t.Context(), Member{ListenerID: "l1", Name: "a", Address: "10.0.0.9", Port: 8080, Enabled: true})
+	if err != nil || *m != (Member{ID: "m1", ListenerID: "l1", Name: "a", Address: "10.0.0.9", Port: 8080, SubnetID: "s1", Enabled: true}) {
+		t.Errorf("got %+v, %v", m, err)
+	}
+	m.Enabled = false
+	if _, err := backend.UpdateMember(t.Context(), *m); err != nil {
+		t.Error(err)
+	}
+	check(
+		request{"POST", lb + "pools/p1/members", map[string]any{"member": map[string]any{"name": "a", "address": "10.0.0.9", "protocol_port": 8080.0, "admin_state_up": true}}},
+		request{"PUT", lb + "pools/p1/members/m1", map[string]any{"member": map[string]any{"name": "a", "admin_state_up": false}}},
+	)
+	if err := backend.DeleteListener(t.Context(), "l1"); err != nil {
+		t.Error(err)
+	}
+	check(request{"DELETE", lb + "pools/p1", nil}, request{"DELETE", lb + "listeners/l1", nil})
+}
+
+func TestNoLoadBalancers(t *testing.T) {
+	backend, _ := fakeAPIOf(t, "other", map[string]string{"GET /v2.0/networks/n1": `{"network":{"id":"n1","name":"net"}}`})
+	if _, err := backend.Network(t.Context(), "n1"); err != nil {
+		t.Error(err)
+	}
+	if _, err := backend.Listener(t.Context(), "l1"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("got %v", err)
 	}
 }

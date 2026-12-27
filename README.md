@@ -133,7 +133,7 @@ provider "ovirt" {
   * cafile - (Optional) Path to the oVirt engine CA certificate for TLS verification
   * ca_bundle - (Optional) The oVirt engine CA certificate for TLS verification as a string input
   * insecure - (Optional) Disables TLS certificate verification
-  * legacy_network - (Optional) `false` adds OVN networks, subnets, routers, floating IPs and security groups, see [docs](docs/index.md#legacy_network). Default is `true`
+  * legacy_network - (Optional) `false` adds OVN networks, subnets, routers, floating IPs, load balancers and security groups, see [docs](docs/index.md#legacy_network). Default is `true`
 * Resources
   * ovirt_affinity_group
   * ovirt_cluster
@@ -143,6 +143,9 @@ provider "ovirt" {
   * ovirt_floating_ip
   * ovirt_host
   * ovirt_image_transfer
+  * ovirt_load_balancer
+  * ovirt_load_balancer_listener
+  * ovirt_load_balancer_member
   * ovirt_mac_pool
   * ovirt_network
   * ovirt_router

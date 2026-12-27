@@ -45,8 +45,12 @@ func TestLegacyNetwork(t *testing.T) {
 		"VM with address":     {"ovirt_vm", vm(map[string]interface{}{"ip_address": "10.0.0.9"}), true},
 		"router":              {"ovirt_router", map[string]interface{}{"name": "r", "external_network_id": "n"}, true},
 		"router interface":    {"ovirt_router_interface", map[string]interface{}{"router_id": "r", "subnet_id": "s"}, true},
-		"floating IP":         {"ovirt_floating_ip", map[string]interface{}{"network_id": "n"}, true},
-		"rule":                {"ovirt_security_group_rule", map[string]interface{}{"security_group_id": "g", "direction": "ingress"}, true},
+		"load balancer":       {"ovirt_load_balancer", map[string]interface{}{"name": "b", "subnet_id": "s"}, true},
+		"listener": {"ovirt_load_balancer_listener", map[string]interface{}{"load_balancer_id": "b", "name": "l", "protocol": "tcp", "port": 80,
+			"health_check": []interface{}{map[string]interface{}{}}}, true},
+		"member":      {"ovirt_load_balancer_member", map[string]interface{}{"listener_id": "l", "ip_address": "10.0.0.9", "port": 80}, true},
+		"floating IP": {"ovirt_floating_ip", map[string]interface{}{"network_id": "n"}, true},
+		"rule":        {"ovirt_security_group_rule", map[string]interface{}{"security_group_id": "g", "direction": "ingress"}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, legacy := range []bool{true, false} {
@@ -108,5 +112,26 @@ func TestWithSecurityGroups(t *testing.T) {
 	}
 	if cleared := withSecurityGroups(set, nil); len(cleared) != 1 || cleared[0] != other {
 		t.Errorf("got %v", cleared)
+	}
+}
+
+func TestHealthCheckPlan(t *testing.T) {
+	for name, tc := range map[string]struct {
+		protocol string
+		check    map[string]interface{}
+		want     string
+	}{
+		"defaults": {"tcp", map[string]interface{}{}, ""},
+		"timing":   {"udp", map[string]interface{}{"interval": 2}, "greater than interval"},
+		"sctp":     {"sctp", map[string]interface{}{}, "sctp"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := (&providerContext{semaphores: newSemaphoreProvider()}).Provider()
+			_, err := provider.ResourcesMap["ovirt_load_balancer_listener"].Diff(t.Context(), nil, terraform.NewResourceConfigRaw(map[string]interface{}{
+				"load_balancer_id": "b", "name": "l", "protocol": tc.protocol, "port": 80, "health_check": []interface{}{tc.check}}), nil)
+			if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("got %v, want %q", err, tc.want)
+			}
+		})
 	}
 }

@@ -226,7 +226,7 @@ func testAccCheckOVNDestroy(t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		for _, rs := range s.RootModule().Resources {
 			switch rs.Type {
-			case "ovirt_network", "ovirt_security_group", "ovirt_router", "ovirt_floating_ip":
+			case "ovirt_network", "ovirt_security_group", "ovirt_router", "ovirt_floating_ip", "ovirt_load_balancer":
 			default:
 				continue
 			}
@@ -241,6 +241,8 @@ func testAccCheckOVNDestroy(t *testing.T) resource.TestCheckFunc {
 				_, err = backend.SecurityGroup(t.Context(), rs.Primary.ID)
 			case "ovirt_router":
 				_, err = backend.Router(t.Context(), rs.Primary.ID)
+			case "ovirt_load_balancer":
+				_, err = backend.LoadBalancer(t.Context(), rs.Primary.ID)
 			case "ovirt_floating_ip":
 				_, err = backend.FloatingIP(t.Context(), rs.Primary.ID)
 			}
@@ -423,4 +425,84 @@ func testAccCheckFloatingIP(t *testing.T, nic string) resource.TestCheckFunc {
 		}
 		return nil
 	}
+}
+
+// The members need no VMs, only addresses.
+func TestAccOvirtOVN_loadBalancer(t *testing.T) {
+	testAccSkipUnlessSet(t, envTestOVN)
+	t.Setenv("OVIRT_LEGACY_NETWORK", "false")
+	o := testAccFindObjects(t)
+	name := testAccName("ovnlb")
+	config := func(suffix, check string, enabled bool, members int, address string) string {
+		return testAccOVN(o, name, "one", 1400, false, 22, "", "") + fmt.Sprintf(`
+resource "ovirt_load_balancer" "b" {
+  name        = "%[1]s-%[2]s"
+  description = "%[2]s"
+  subnet_id   = ovirt_subnet.s.id
+  %[6]s
+}
+
+resource "ovirt_load_balancer_listener" "http" {
+  load_balancer_id = ovirt_load_balancer.b.id
+  name             = "http-%[2]s"
+  protocol         = "tcp"
+  port             = 80
+  %[3]s
+}
+
+resource "ovirt_load_balancer_listener" "dns" {
+  load_balancer_id = ovirt_load_balancer.b.id
+  name             = "dns"
+  protocol         = "udp"
+  port             = 53
+}
+
+resource "ovirt_load_balancer_member" "m" {
+  count       = %[5]d
+  listener_id = ovirt_load_balancer_listener.http.id
+  name        = "m${count.index}-%[2]s"
+  ip_address  = "10.71.0.${count.index + 20}"
+  port        = 8080
+  enabled     = %[4]t
+}
+`, name, suffix, check, enabled, members, address)
+	}
+	const listener, member = "ovirt_load_balancer_listener.http", "ovirt_load_balancer_member.m.0"
+	resource.Test(t, resource.TestCase{
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		CheckDestroy:      resource.ComposeTestCheckFunc(testAccCheckNetworkDestroy, testAccCheckOVNDestroy(t)),
+		Steps: []resource.TestStep{
+			{
+				Config: config("one", "health_check {}", true, 4, ""),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttrSet("ovirt_load_balancer.b", "ip_address"),
+					resource.TestCheckResourceAttr(listener, "health_check.0.interval", "5"),
+					resource.TestCheckResourceAttr("ovirt_load_balancer_listener.dns", "health_check.#", "0"),
+					resource.TestCheckResourceAttrPair(member, "subnet_id", "ovirt_subnet.s", "id"),
+				),
+			},
+			{
+				Config: config("two", "health_check {\n interval = 10\n timeout = 7\n healthy_threshold = 1\n unhealthy_threshold = 5\n}", false, 2, ""),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("ovirt_load_balancer.b", "name", name+"-two"),
+					resource.TestCheckResourceAttr(listener, "health_check.0.timeout", "7"),
+					resource.TestCheckResourceAttr(member, "enabled", "false"),
+				),
+			},
+			{ResourceName: "ovirt_load_balancer.b", ImportState: true, ImportStateVerify: true},
+			{ResourceName: listener, ImportState: true, ImportStateVerify: true},
+			{ResourceName: member, ImportState: true, ImportStateVerify: true, ImportStateIdFunc: func(s *terraform.State) (string, error) {
+				m := s.RootModule().Resources[member].Primary
+				return m.Attributes["listener_id"] + ":" + m.ID, nil
+			}},
+			{
+				Config: config("two", "", true, 1, `ip_address = "10.71.0.200"`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("ovirt_load_balancer.b", "ip_address", "10.71.0.200"),
+					resource.TestCheckResourceAttr(listener, "health_check.#", "0"),
+				),
+			},
+		},
+	})
 }
