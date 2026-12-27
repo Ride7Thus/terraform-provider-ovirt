@@ -1612,37 +1612,84 @@ func mergeNics(configured []interface{}, actual []map[string]interface{}) []map[
 // renameNics applies changes of names, any other change of nics replaces the VM.
 func renameNics(vmService *ovirtsdk4.VmService, d *schema.ResourceData) error {
 	o, n := d.GetChange("nics")
-	oldNics, newNics := o.([]interface{}), n.([]interface{})
 	actual, err := findOvirtVMNicAttachments(vmService)
 	if err != nil {
 		return err
 	}
-	names := make(map[string]bool, len(actual))
-	for _, nic := range actual {
-		names[nic["name"].(string)] = true
-	}
-	for i := 0; i < len(oldNics) && i < len(newNics); i++ {
-		oldName := oldNics[i].(map[string]interface{})["name"].(string)
-		newName := newNics[i].(map[string]interface{})["name"].(string)
-		// The new name can be there already: older versions of the provider took
-		// a NIC of the template for the configured one and saved its name.
-		if oldName == newName || names[newName] {
-			continue
-		}
-		for _, nic := range actual {
-			if nic["name"] != oldName {
-				continue
-			}
-			_, err := vmService.NicsService().NicService(nic["device_id"].(string)).Update().
-				Nic(ovirtsdk4.NewNicBuilder().Name(newName).MustBuild()).
-				Send()
-			if err != nil {
-				return fmt.Errorf("failed to rename NIC %s of VM %s to %s: %w", oldName, d.Id(), newName, err)
-			}
-			break
+	for _, r := range planNicRenames(o.([]interface{}), n.([]interface{}), actual) {
+		_, err := vmService.NicsService().NicService(r.id).Update().
+			Nic(ovirtsdk4.NewNicBuilder().Name(r.to).MustBuild()).
+			Send()
+		if err != nil {
+			return fmt.Errorf("failed to rename NIC %s of VM %s to %s: %w", r.from, d.Id(), r.to, err)
 		}
 	}
 	return nil
+}
+
+type nicRename struct {
+	id, from, to string
+}
+
+// planNicRenames orders the renames so that every name is free when it is taken:
+// the engine does not allow two NICs with one name, not even for a moment. NICs
+// that exchange their names go through a temporary one.
+func planNicRenames(oldNics, newNics []interface{}, actual []map[string]interface{}) []nicRename {
+	ids := make(map[string]string, len(actual))
+	for _, nic := range actual {
+		ids[nic["name"].(string)] = nic["device_id"].(string)
+	}
+	var pending []nicRename
+	leaving := map[string]bool{}
+	for i := 0; i < len(oldNics) && i < len(newNics); i++ {
+		from := oldNics[i].(map[string]interface{})["name"].(string)
+		to := newNics[i].(map[string]interface{})["name"].(string)
+		if id, ok := ids[from]; ok && from != to {
+			pending = append(pending, nicRename{id, from, to})
+			leaving[from] = true
+		}
+	}
+	// A name can belong to a NIC that keeps it: older versions of the provider took
+	// a NIC of the template for the configured one and saved its name. Then there is
+	// nothing to rename, and the old name stays taken as well.
+	for dropped := true; dropped; {
+		dropped = false
+		for i, r := range pending {
+			if _, taken := ids[r.to]; taken && !leaving[r.to] {
+				delete(leaving, r.from)
+				pending = append(pending[:i], pending[i+1:]...)
+				dropped = true
+				break
+			}
+		}
+	}
+
+	var steps []nicRename
+	apply := func(r nicRename) {
+		steps = append(steps, r)
+		delete(ids, r.from)
+		ids[r.to] = r.id
+	}
+	for len(pending) > 0 {
+		next := -1
+		for i, r := range pending {
+			if _, taken := ids[r.to]; !taken {
+				next = i
+				break
+			}
+		}
+		if next >= 0 {
+			apply(pending[next])
+			pending = append(pending[:next], pending[next+1:]...)
+			continue
+		}
+		// only cycles are left
+		first := &pending[0]
+		temporary := "tmp-" + first.id
+		apply(nicRename{first.id, first.from, temporary})
+		first.from = temporary
+	}
+	return steps
 }
 
 func convertOS(os *ovirtsdk4.OperatingSystem) ([]map[string]interface{}, error) {

@@ -1,6 +1,7 @@
 package ovirt
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 )
@@ -72,6 +73,60 @@ func TestMergeNics(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := mergeNics(tc.configured, tc.actual); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("got  %v\nwant %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPlanNicRenames(t *testing.T) {
+	nics := func(names ...string) []interface{} {
+		list := make([]interface{}, 0, len(names))
+		for _, name := range names {
+			list = append(list, map[string]interface{}{"name": name})
+		}
+		return list
+	}
+	for name, tc := range map[string]struct {
+		actual, old, new, want []string
+		steps                  int
+	}{
+		"nothing":            {actual: []string{"a", "b"}, old: []string{"a", "b"}, new: []string{"a", "b"}, want: []string{"a", "b"}},
+		"rename":             {actual: []string{"a", "b"}, old: []string{"a", "b"}, new: []string{"c", "b"}, want: []string{"c", "b"}, steps: 1},
+		"chain":              {actual: []string{"a", "b"}, old: []string{"a", "b"}, new: []string{"b", "c"}, want: []string{"b", "c"}, steps: 2},
+		"exchange":           {actual: []string{"a", "b"}, old: []string{"a", "b"}, new: []string{"b", "a"}, want: []string{"b", "a"}, steps: 3},
+		"cycle of three":     {actual: []string{"a", "b", "c"}, old: []string{"a", "b", "c"}, new: []string{"b", "c", "a"}, want: []string{"b", "c", "a"}, steps: 4},
+		"two exchanges":      {actual: []string{"a", "b", "c", "d"}, old: []string{"a", "b", "c", "d"}, new: []string{"b", "a", "d", "c"}, want: []string{"b", "a", "d", "c"}, steps: 6},
+		"taken by a stayer":  {actual: []string{"eth0", "nic1"}, old: []string{"eth0"}, new: []string{"nic1"}, want: []string{"eth0", "nic1"}},
+		"chain to a stayer":  {actual: []string{"a", "b", "x"}, old: []string{"a", "b"}, new: []string{"b", "x"}, want: []string{"a", "b", "x"}},
+		"gone in the engine": {actual: []string{"b"}, old: []string{"a", "b"}, new: []string{"c", "b"}, want: []string{"b"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var actual []map[string]interface{}
+			names := map[string]string{}
+			for i, n := range tc.actual {
+				id := fmt.Sprintf("id%d", i)
+				actual = append(actual, map[string]interface{}{"device_id": id, "name": n})
+				names[id] = n
+			}
+			steps := planNicRenames(nics(tc.old...), nics(tc.new...), actual)
+			if len(steps) != tc.steps {
+				t.Errorf("got %d steps, want %d: %v", len(steps), tc.steps, steps)
+			}
+			for _, step := range steps {
+				if names[step.id] != step.from {
+					t.Fatalf("%v: the NIC has name %s", step, names[step.id])
+				}
+				for id, n := range names {
+					if n == step.to {
+						t.Fatalf("%v: the name is taken by %s", step, id)
+					}
+				}
+				names[step.id] = step.to
+			}
+			for i, want := range tc.want {
+				if got := names[fmt.Sprintf("id%d", i)]; got != want {
+					t.Errorf("NIC %d has name %s, want %s", i, got, want)
+				}
 			}
 		})
 	}

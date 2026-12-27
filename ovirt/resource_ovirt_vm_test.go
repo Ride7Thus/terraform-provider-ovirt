@@ -7,6 +7,7 @@ package ovirt
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"regexp"
 	"testing"
 
@@ -333,6 +334,48 @@ func TestAccOvirtVM_rootDevice(t *testing.T) {
 				Config:      config(o.templateDiskGiB, ""),
 				ExpectError: regexp.MustCompile("only size extension is supported"),
 			},
+		},
+	})
+}
+
+func TestAccOvirtVM_nicNames(t *testing.T) {
+	o := testAccFindObjects(t)
+	name := testAccName("nics")
+	macs := fmt.Sprintf("02:77:%02x:%02x:%02x", rand.IntN(256), rand.IntN(256), rand.IntN(256))
+	config := func(first, second string) string {
+		return o.vmDown("vm", name, fmt.Sprintf(`
+  nics {
+    name            = "%[1]s"
+    vnic_profile_id = "%[3]s"
+    mac             = "%[4]s:01"
+  }
+  nics {
+    name            = "%[2]s"
+    vnic_profile_id = "%[3]s"
+    mac             = "%[4]s:02"
+  }`, first, second, o.vnicProfileID, macs))
+	}
+	// the MAC addresses show that the NICs are renamed, not created again
+	check := func(first, second string) resource.TestCheckFunc {
+		return resource.ComposeTestCheckFunc(
+			resource.TestCheckTypeSetElemNestedAttrs("data.ovirt_nics.all", "nics.*", map[string]string{"name": first, "mac_address": macs + ":01"}),
+			resource.TestCheckTypeSetElemNestedAttrs("data.ovirt_nics.all", "nics.*", map[string]string{"name": second, "mac_address": macs + ":02"}),
+		)
+	}
+	all := `
+data "ovirt_nics" "all" {
+  vm_id      = ovirt_vm.vm.id
+  depends_on = [ovirt_vm.vm]
+}
+`
+	resource.Test(t, resource.TestCase{
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		CheckDestroy:      testAccCheckVMDestroy,
+		Steps: []resource.TestStep{
+			{Config: config("eth0", "eth1") + all, Check: check("eth0", "eth1")},
+			{Config: config("eth1", "eth0") + all, Check: check("eth1", "eth0")},
+			{Config: config("eth0", "eth2") + all, Check: check("eth0", "eth2")},
 		},
 	})
 }
