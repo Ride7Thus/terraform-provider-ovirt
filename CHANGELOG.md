@@ -9,6 +9,27 @@ The classic provider on current libraries. Resources, data sources and their arg
 - Provider address `ride7thus/ovirt`, see README on moving a state
 - Builds and checks run in containers, GitHub Actions instead of Travis CI
 
+**Changed behaviour:**
+
+- Certificates of ovirt-imageio are verified in `ovirt_image_transfer` with `cafile` or `ca_bundle` of the provider.
+  They were never verified before; `insecure = true` still turns the check off
+- `ovirt_vm`: an update that needs a restart leaves a VM down if it was down before
+- `ovirt_vm`: a root disk larger than `root_block_device.size` is an error, not a silent no-op
+- `ovirt_template`: the source VM is asked to shut down before it is powered off
+- `ovirt_affinity_group` is imported as `<cluster id>:<affinity group id>`
+- Attributes the engine fills in (`os` of a VM, `alias` of a disk, several ones of a cluster) no longer give a change in
+  every plan. Removing them from a configuration keeps the current value
+
+**Fixed bugs**, the numbers are from [BACKLOG.md](BACKLOG.md):
+
+- `ovirt_vm`: resize of the root disk, change of `cluster_id`, `maximum_memory`, `instance_type_id` and names of `nics`,
+  clearing of `comment` and `description`, crashes on NICs without a profile, lost requests to shut down (VM-1 - VM-14)
+- `ovirt_template`: update and `nics` (TPL-1 - TPL-3)
+- `ovirt_image_transfer`: raw images, `file://`, failed downloads and uploads, endless waits (IMG-1 - IMG-8)
+- `ovirt_disk` can be updated while it is not attached (DSK-2 - DSK-4)
+- Attachments and networks removed outside of Terraform are created again (DSK-1, NET-1)
+- `ovirt_tag`, `ovirt_snapshot`, `ovirt_datacenter`, `ovirt_cluster`: lost errors and changes (TAG, SNP, DC, CL)
+
 ## v4.4.5-r.0
 
 This version is a feature release and **breaks backwards compatibility**. It contains two changes:

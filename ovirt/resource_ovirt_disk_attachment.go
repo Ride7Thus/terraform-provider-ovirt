@@ -188,8 +188,13 @@ func resourceOvirtDiskAttachmentRead(d *schema.ResourceData, meta interface{}) e
 		AttachmentService(diskID)
 	attachmentResp, err := attachmentService.Get().Send()
 	if err != nil {
+		if isNotFound(err) {
+			log.Printf("[DEBUG] DiskAttachment (%s) no longer exists", d.Id())
+			d.SetId("")
+			return nil
+		}
 		log.Printf("[DEBUG] Failed to get DiskAttachment (%s): %s", d.Id(), err)
-		return fmt.Errorf("failed to get DiskAttachment (%s): %s", d.Id(), err)
+		return fmt.Errorf("failed to get DiskAttachment (%s): %w", d.Id(), err)
 	}
 	attachment, ok := attachmentResp.Attachment()
 	if !ok {
@@ -228,6 +233,9 @@ func resourceOvirtDiskAttachmentDelete(d *schema.ResourceData, meta interface{})
 	// Ensure the disk attachment is not active
 	getResp, err := diskAttachmentService.Get().Send()
 	if err != nil {
+		if isNotFound(err) {
+			return nil
+		}
 		log.Printf("[DEBUG] Failed to get DiskAttachment (%s): %s", d.Id(), err)
 		return err
 	}
@@ -263,7 +271,7 @@ func resourceOvirtDiskAttachmentDelete(d *schema.ResourceData, meta interface{})
 	}
 
 	_, err = diskAttachmentService.Remove().Send()
-	if err != nil {
+	if err != nil && !isNotFound(err) {
 		log.Printf("[DEBUG] Failed to remove DiskAttachment (%s): %s", d.Id(), err)
 		return err
 	}

@@ -1,0 +1,77 @@
+# Backlog
+
+Known problems of the provider. Most of them come from the classic code base, a few from later local changes.
+
+* **Severity**: *high* breaks a documented feature, loses the state or crashes; *medium* hides an error or ignores
+  a change; *low* is an inconvenience or a debt.
+* **Status**: *open*, or *fixed* together with the way the fix was checked: *engine* on oVirt 4.5.7, *unit* by a unit
+  test, *review* by reading the code only.
+
+## Virtual machines
+
+| ID | Severity | Status | Problem |
+|---|---|---|---|
+| VM-1 | high | fixed, engine | `root_block_device.size` of an existing VM cannot be changed: `ovirtModifyRootDevice` takes the size of the disk in bytes for GiB and multiplies it by 2^30 again, which overflows: the apply reports success and the disk keeps its size. The branches for a new and an existing VM are swapped. |
+| VM-2 | medium | fixed, engine | `root_block_device.size` smaller than the disk of the template is sent to the engine as is, instead of a clear error. |
+| VM-3 | high | fixed, engine | A change of `cluster_id` is accepted and ignored, the plan never becomes empty. |
+| VM-4 | medium | fixed, engine | `maximum_memory` is applied only together with a change of `memory`. |
+| VM-5 | medium | fixed, engine | `comment` and `description` cannot be cleared, and errors of their update are dropped. |
+| VM-6 | medium | fixed, engine | A change of CPU or memory starts the VM afterwards even if it was down before, for example with `auto_start = false`. |
+| VM-7 | medium | fixed, engine | The reason of a failed shutdown or start during an update is not in the error message. |
+| VM-8 | medium | fixed, engine | A change of `instance_type_id` is sent as the name of an instance type, not as its ID. |
+| VM-9 | high | fixed, review | Reading a VM crashes the provider if a NIC has no vNIC profile, or if the boot disk has no disk profile or disappears meanwhile (`Must*` accessors). |
+| VM-10 | medium | fixed, engine | A change of `nics[*].name` is accepted and ignored. |
+| VM-11 | low | fixed, review | The wait for status `up` after an update uses the timeout of `delete`. |
+| VM-12 | medium | fixed, engine | `nics` are compared with the NICs of the engine by position. A NIC of the template or an `ovirt_vnic` gets into the place of the configured one, and the plan never becomes empty. |
+| VM-13 | low | fixed, engine | A VM without `os`, NICs or a boot disk shows a change of `os`, `nic` or `root_block_device` in every plan. |
+| VM-14 | medium | fixed, engine | A guest that is still booting misses the request to shut down. The engine gives up after five minutes, the provider waits for the whole timeout and fails. |
+| VM-15 | low | open | Two `nics` of a VM cannot exchange their names, the change is skipped silently. |
+
+## Templates
+
+| ID | Severity | Status | Problem |
+|---|---|---|---|
+| TPL-1 | high | fixed, engine | An update of `ovirt_template` reads the result as a VM with the ID of the template, gets "not found" and drops the template from the state. |
+| TPL-2 | high | fixed, engine | `nics` of `ovirt_template` are added to a VM with the ID of the template, so the creation fails after the template exists. |
+| TPL-3 | medium | fixed, engine | The source VM is powered off, not shut down, and stays down. |
+
+## Disks, attachments and images
+
+| ID | Severity | Status | Problem |
+|---|---|---|---|
+| DSK-1 | high | fixed, engine | `ovirt_disk_attachment`: if the attachment or the VM was removed outside, every plan and destroy fails with "not found" instead of dropping it from the state. |
+| DSK-2 | medium | fixed, engine | `ovirt_disk` can be updated only while it is attached to a VM. |
+| DSK-3 | medium | fixed, review | `ovirt_disk`: an error of the search for its VMs is dropped and reported as "Only the disks attached to VMs can be updated". |
+| DSK-4 | low | fixed, engine | `ovirt_disk` without `alias` shows a change in every plan. |
+| IMG-1 | high | fixed, engine | `ovirt_image_transfer` of a raw image creates a disk of size 0: the size is taken from a QCOW header only. |
+| IMG-2 | high | fixed, engine | `source_url` with `file://` is opened as a path together with the scheme and fails. |
+| IMG-3 | high | fixed, engine | An error status of the download (404 and so on) is ignored and the error page is uploaded as the image. Errors of writing the temporary file are dropped too. |
+| IMG-4 | high | fixed, review | An upload refused by imageio is canceled, but then finalized as if it had succeeded. |
+| IMG-5 | high | fixed, review | The waits for the disk and for the transfer have no timeout and crash the provider if a request fails. |
+| IMG-6 | medium | fixed, unit | The downloaded image stays in `/tmp` for ever. |
+| IMG-7 | medium | fixed, unit | If neither the host nor the proxy answers with 200, the upload goes to an empty URL. |
+| IMG-8 | medium | fixed, unit | TLS certificates of imageio are never verified, even with `cafile` or `ca_bundle` of the provider. |
+
+## Other resources
+
+| ID | Severity | Status | Problem |
+|---|---|---|---|
+| SNP-1 | high | fixed, engine | `ovirt_snapshot`: an error of the creation is dropped, Terraform reports a bug of the provider instead of the reason. |
+| NET-1 | high | fixed, engine | `ovirt_network` removed outside makes every plan and destroy fail with "not found". |
+| TAG-1 | high | fixed, review | `ovirt_tag`: any error but "not found" crashes the provider on read. |
+| TAG-2 | medium | fixed, engine | `ovirt_tag`: when the last VM or host loses the tag outside, the state keeps the old list. |
+| TAG-3 | low | fixed, engine | `ovirt_tag` without `parent_id` shows a change in every plan: the engine puts the tag under the root one. |
+| DC-1 | low | fixed, engine | `ovirt_datacenter`: `description` cannot be cleared. |
+| CL-1 | low | fixed, engine | `ovirt_cluster` shows a change of the attributes that are not configured in every plan. |
+| CL-2 | medium | fixed, engine | A change of `memory_policy_over_commit_percent` alone is refused with "KSM or ballooning must be enabled". |
+| AG-1 | medium | fixed, engine | `ovirt_affinity_group` cannot be imported: the read needs `cluster_id`, the ID of the resource does not have it. |
+
+## Provider
+
+| ID | Severity | Status | Problem |
+|---|---|---|---|
+| PRV-1 | medium | fixed, review | `semaphoreProvider` reads its map outside the lock: a data race when several VMs join affinity groups. |
+| PRV-2 | low | open | Resources use the CRUD functions without a context, so Ctrl-C does not interrupt the waits. |
+| PRV-3 | low | open | Data sources get a new random `id` on every read. An output with the whole data source always shows a change. |
+| PRV-4 | medium | open | Most acceptance tests expect objects with fixed UUIDs of somebody's engine and cannot run elsewhere. |
+| DOC-1 | low | fixed, review | `root_block_device`, `nic`, `hostcpu_passthrough`, `comment`, `description` of a VM and `disk_profile_id` of a disk are not documented. |

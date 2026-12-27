@@ -25,6 +25,7 @@ The following arguments are supported:
 * `alias` - (Optional) A alais for the disk. Changing this updates the disk's alias.
 * `format` - (Required) The format of the disk. Valid valus are `cow` and `raw`. Changing this creates a new disk.
 * `quota_id` - (Optional) The ID of quota applied to the disk. Changing this creates a new disk.
+* `disk_profile_id` - (Optional) The ID of the disk profile. Changing this updates the disk.
 * `storage_domain_id` - (Required) The ID of storage domain the disk residents. Changing this creates a new disk.
 * `size` - (Required) The size of the disk to create (in gigabytes). Changing this updates the disk's size and only the size extention is supported.
 * `shareable` - (Optional) The flag to indicate whether the disk could be attached to multiple vms. Default is `false`. Changing this creates a new disk.

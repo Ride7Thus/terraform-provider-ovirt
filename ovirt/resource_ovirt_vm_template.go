@@ -379,28 +379,16 @@ func resourceOvirtTemplateCreate(d *schema.ResourceData, meta interface{}) error
 	// NOTE: the provider is creating a VM resource and expect it to be up,
 	// a down status is not an option, but in order to create a template from
 	// vm, the vm must be down. Instead of hacking the VM resource handling
-	// this resource handling will take down the VM.
+	// this resource handling will take down the VM: the guest is asked to shut
+	// down, a VM that does not is powered off. It stays down.
 	vmService := conn.SystemService().VmsService().VmService(vm.MustId())
 	vmResponse, err := vmService.Get().Send()
 	if err != nil {
 		return err
 	}
 	if vmResponse.MustVm().MustStatus() != ovirtsdk4.VMSTATUS_DOWN {
-		_, err = vmService.Stop().Send()
-		if err != nil {
-			return err
-		}
-		downVmStateConf := &retry.StateChangeConf{
-			Target:     []string{string(ovirtsdk4.VMSTATUS_DOWN)},
-			Refresh:    VMStateRefreshFunc(conn, vm.MustId()),
-			Timeout:    d.Timeout(schema.TimeoutCreate),
-			Delay:      10 * time.Second,
-			MinTimeout: 3 * time.Second,
-		}
-		_, err = downVmStateConf.WaitForState()
-		if err != nil {
-			log.Printf("[DEBUG] Failed to wait for VM(%s) to become down: %s", vm.MustId(), err)
-			return err
+		if err := vmPowerSeqStart(conn, vm.MustId(), vmGaranteeShutdown, d.Timeout(schema.TimeoutCreate)); err != nil {
+			return fmt.Errorf("error to shutdown VM %s for the template: %w", vm.MustId(), err)
 		}
 	}
 
@@ -442,8 +430,8 @@ func resourceOvirtTemplateCreate(d *schema.ResourceData, meta interface{}) error
 	// Do attach nics
 	nics, nicsOk := d.GetOk("nics")
 	if nicsOk {
-		log.Printf("[DEBUG] Attach nics to VM (%s)", d.Id())
-		err = ovirtAttachNics(nics.([]interface{}), d.Id(), meta)
+		log.Printf("[DEBUG] Attach nics to Template (%s)", d.Id())
+		err = attachTemplateNics(nics.([]interface{}), d.Id(), conn)
 		if err != nil {
 			return err
 		}
@@ -459,6 +447,27 @@ func resourceOvirtTemplateCreate(d *schema.ResourceData, meta interface{}) error
 	//}
 
 	return resourceOvirtTemplateRead(d, meta)
+}
+
+func attachTemplateNics(nics []interface{}, templateID string, conn *ovirtsdk4.Connection) error {
+	nicsService := conn.SystemService().TemplatesService().TemplateService(templateID).NicsService()
+	for _, v := range nics {
+		nic := v.(map[string]interface{})
+		_, err := nicsService.Add().Nic(
+			ovirtsdk4.NewNicBuilder().
+				Name(nic["name"].(string)).
+				VnicProfile(
+					ovirtsdk4.NewVnicProfileBuilder().
+						Id(nic["vnic_profile_id"].(string)).
+						MustBuild(),
+				).
+				MustBuild(),
+		).Send()
+		if err != nil {
+			return fmt.Errorf("failed to add NIC %s to template %s: %w", nic["name"], templateID, err)
+		}
+	}
+	return nil
 }
 
 func resourceOvirtTemplateUpdate(d *schema.ResourceData, meta interface{}) error {
@@ -489,7 +498,7 @@ func resourceOvirtTemplateUpdate(d *schema.ResourceData, meta interface{}) error
 	}
 
 	d.Partial(false)
-	return resourceOvirtVMRead(d, meta)
+	return resourceOvirtTemplateRead(d, meta)
 }
 
 func resourceOvirtTemplateRead(d *schema.ResourceData, meta interface{}) error {

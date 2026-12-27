@@ -44,6 +44,7 @@ func resourceOvirtDisk() *schema.Resource {
 			"alias": {
 				Type:     schema.TypeString,
 				Optional: true,
+				Computed: true,
 				ForceNew: false,
 			},
 			"format": {
@@ -161,14 +162,11 @@ func resourceOvirtDiskUpdate(d *schema.ResourceData, meta interface{}) error {
 
 	vml, err := getAttachedVMsOfDisk(d.Id(), meta)
 	if err != nil {
-		if _, ok := err.(*ovirtsdk4.NotFoundError); ok {
+		if isNotFound(err) {
 			d.SetId("")
 			return nil
 		}
-	}
-	// Disk has not yet attached to any VM
-	if len(vml) == 0 {
-		return fmt.Errorf("Only the disks attached to VMs can be updated")
+		return fmt.Errorf("failed to get the VMs of disk %s: %w", d.Id(), err)
 	}
 
 	paramDisk := ovirtsdk4.NewDiskBuilder()
@@ -200,20 +198,25 @@ func resourceOvirtDiskUpdate(d *schema.ResourceData, meta interface{}) error {
 	}
 
 	if attributeUpdate {
-		// Only retrieve the first VM
-		vmID := vml[0].MustId()
-		attachmentService := conn.SystemService().
-			VmsService().
-			VmService(vmID).
-			DiskAttachmentsService().
-			AttachmentService(d.Id())
-
-		_, err := attachmentService.Update().DiskAttachment(
-			ovirtsdk4.NewDiskAttachmentBuilder().
-				Disk(
-					paramDisk.MustBuild()).
-				MustBuild()).
-			Send()
+		if len(vml) == 0 {
+			// a floating disk
+			_, err = conn.SystemService().DisksService().DiskService(d.Id()).
+				Update().Disk(paramDisk.MustBuild()).Send()
+		} else {
+			// Only retrieve the first VM
+			vmID := vml[0].MustId()
+			_, err = conn.SystemService().
+				VmsService().
+				VmService(vmID).
+				DiskAttachmentsService().
+				AttachmentService(d.Id()).
+				Update().DiskAttachment(
+				ovirtsdk4.NewDiskAttachmentBuilder().
+					Disk(
+						paramDisk.MustBuild()).
+					MustBuild()).
+				Send()
+		}
 		if err != nil {
 			return err
 		}
