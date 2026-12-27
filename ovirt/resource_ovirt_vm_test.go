@@ -158,8 +158,8 @@ func TestAccOvirtVM_template(t *testing.T) {
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		IDRefreshName:     "ovirt_vm.vm",
-		// the SDK writes a nested set as an empty one if there was no state before
-		IDRefreshIgnore: []string{"nics.0.security_group_ids"},
+		// the SDK writes nested sets as empty ones if there was no state before
+		IDRefreshIgnore: []string{"nics.0.security_group_ids", "nics.0.secondary_ip_addresses"},
 		CheckDestroy:    testAccCheckVMDestroy,
 		Steps: []resource.TestStep{
 			{

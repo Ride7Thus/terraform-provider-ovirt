@@ -58,7 +58,8 @@ $ make testacc CLI=tofu RUN='^TestAccOvirtTag'
 ```
 
 The tests of OVN networks need `OVIRT_TEST_OVN=1`, an engine with `ovirt-provider-ovn` whose ports the tests can reach, and a
-gateway chassis for floating IPs (`ovn-gateway-chassis` in the configuration of `ovirt-provider-ovn`).
+gateway chassis for floating IPs (`ovn-gateway-chassis` in the configuration of `ovirt-provider-ovn`). With `ovirt-provider-ovn`
+1.5.0, `OVIRT_TEST_OVN_SECONDARY_IPS=1` adds the test of several addresses per vNIC.
 
 Three tests are skipped unless there is something for them to add to the engine: `OVIRT_TEST_NFS` (`<address>:/<path>` of an
 empty export), `OVIRT_TEST_HOST_ADDRESS` with `OVIRT_TEST_HOST_PASSWORD`, `OVIRT_TEST_USER` (`<name>@<authz>` of a directory user

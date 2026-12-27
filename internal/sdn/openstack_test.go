@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -204,28 +205,33 @@ func TestUpdates(t *testing.T) {
 	}
 }
 
-func TestPortIP(t *testing.T) {
-	port := `{"id":"p1","network_id":"n1","device_id":"nic1","device_owner":"oVirt","fixed_ips":[{"subnet_id":"s1","ip_address":"10.0.0.9"}]}`
+func TestPortIPs(t *testing.T) {
 	backend, requests := fakeAPI(t, map[string]string{
-		"POST /v2.0/ports":      `{"port":` + port + `}`,
-		"PUT /v2.0/ports/p1":    `{"port":` + port + `}`,
-		"GET /v2.0/floatingips": `{"floatingips":[]}`,
+		"POST /v2.0/ports":  `{"port":{"id":"p1","network_id":"n1","fixed_ips":[{"subnet_id":"s1","ip_address":"10.0.0.9"},{"subnet_id":"s1","ip_address":"10.0.0.7"}]}}`,
+		"GET /v2.0/subnets": `{"subnets":[{"id":"s0","network_id":"n0"},{"id":"s1","network_id":"n1"}]}`,
 	})
-	created, err := backend.CreatePort(t.Context(), Port{NetworkID: "n1", NICID: "nic1", IP: "10.0.0.9"})
-	if err != nil || created.IP != "10.0.0.9" {
-		t.Fatalf("got %+v, %v", created, err)
-	}
-	for _, ip := range []string{"10.0.0.9", ""} {
-		if _, err := backend.SetPortIP(t.Context(), "p1", ip); err != nil {
-			t.Fatal(err)
+	ip := func(ip string) map[string]any { return map[string]any{"ip_address": ip} }
+	for name, tc := range map[string]struct {
+		ip        string
+		secondary []string
+		want      any
+	}{
+		"any":              {"", nil, nil},
+		"fixed":            {"10.0.0.9", nil, []any{ip("10.0.0.9")}},
+		"several":          {"10.0.0.9", []string{"10.0.0.7"}, []any{ip("10.0.0.9"), ip("10.0.0.7")}},
+		"any and a second": {"", []string{"10.0.0.7"}, []any{map[string]any{"subnet_id": "s1"}, ip("10.0.0.7")}},
+	} {
+		port, err := backend.CreatePort(t.Context(), Port{NetworkID: "n1", NICID: "nic1", IP: tc.ip, SecondaryIPs: tc.secondary})
+		if err != nil || port.IP != "10.0.0.9" || !reflect.DeepEqual(port.SecondaryIPs, []string{"10.0.0.7"}) {
+			t.Fatalf("got %+v, %v", port, err)
+		}
+		all := requests()
+		if got := all[len(all)-1].Body["port"].(map[string]any)["fixed_ips"]; !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got the addresses %v, want %v", name, got, tc.want)
 		}
 	}
-	fixed := []any{map[string]any{"ip_address": "10.0.0.9"}}
-	changes := slices.DeleteFunc(requests(), func(r request) bool { return r.Method == http.MethodGet })
-	for i, want := range [][]any{fixed, fixed, {}} {
-		if got := changes[i].Body["port"].(map[string]any)["fixed_ips"]; !reflect.DeepEqual(got, any(want)) {
-			t.Errorf("request %d has the addresses %v, want %v", i, got, want)
-		}
+	if _, err := backend.CreatePort(t.Context(), Port{NetworkID: "n2", NICID: "nic1", SecondaryIPs: []string{"10.0.0.7"}}); err == nil {
+		t.Error("no error for a network without a subnet")
 	}
 }
 
@@ -417,29 +423,72 @@ func TestNoLoadBalancers(t *testing.T) {
 	}
 }
 
-// A floating IP has to follow the address of its port, also if the change fails.
-func TestPortIPWithFloatingIP(t *testing.T) {
-	for name, portReply := range map[string]string{"changed": `{"port":{"id":"p1"}}`, "failed": ""} {
+// Floating IPs of addresses that stay are left alone, the one of the first address
+// follows it, and all of them are given back if the change fails.
+func TestSetPortIPs(t *testing.T) {
+	port := func(ips ...string) string {
+		var fixed []string
+		for _, ip := range ips {
+			fixed = append(fixed, `{"subnet_id":"s1","ip_address":"`+ip+`"}`)
+		}
+		return `{"port":{"id":"p1","network_id":"n1","fixed_ips":[` + strings.Join(fixed, ",") + `]}}`
+	}
+	floating := func(id, port, ip string) string {
+		return `{"id":"` + id + `","port_id":"` + port + `","fixed_ip_address":"` + ip + `"}`
+	}
+	attach := func(id string, port, ip any) request {
+		body := map[string]any{"port_id": port}
+		if ip != nil {
+			body["fixed_ip_address"] = ip
+		}
+		return request{"PUT", "/v2.0/floatingips/" + id, map[string]any{"floatingip": body}}
+	}
+	change := func(ips ...any) request {
+		fixed := []any{}
+		for _, ip := range ips {
+			fixed = append(fixed, map[string]any{"ip_address": ip})
+		}
+		return request{"PUT", "/v2.0/ports/p1", map[string]any{"port": map[string]any{"fixed_ips": fixed}}}
+	}
+	for name, tc := range map[string]struct {
+		before, after []string // no after is a failure
+		floating      string
+		ip            string
+		secondary     []string
+		want          []request
+	}{
+		// before 1.5.0 there is one address, and no fixed_ip_address in requests
+		"one address": {[]string{"10.0.0.1"}, []string{"10.0.0.9"}, floating("f1", "p1", "10.0.0.1") + "," + floating("f2", "p2", "10.0.0.1"),
+			"10.0.0.9", nil, []request{attach("f1", nil, nil), change("10.0.0.9"), attach("f1", "p1", nil)}},
+		"failure": {[]string{"10.0.0.1"}, nil, floating("f1", "p1", "10.0.0.1"),
+			"10.0.0.9", nil, []request{attach("f1", nil, nil), change("10.0.0.9"), attach("f1", "p1", nil)}},
+		"any address": {[]string{"10.0.0.1"}, []string{"10.0.0.4"}, "", "", nil, []request{change()}},
+		"second added": {[]string{"10.0.0.1"}, []string{"10.0.0.1", "10.0.0.2"}, floating("f1", "p1", "10.0.0.1"),
+			"10.0.0.1", []string{"10.0.0.2"}, []request{change("10.0.0.1", "10.0.0.2")}},
+		"first changed": {[]string{"10.0.0.1", "10.0.0.2"}, []string{"10.0.0.9", "10.0.0.2"}, floating("f1", "p1", "10.0.0.1") + "," + floating("f2", "p1", "10.0.0.2"),
+			"10.0.0.9", []string{"10.0.0.2"}, []request{attach("f1", nil, nil), change("10.0.0.9", "10.0.0.2"), attach("f1", "p1", "10.0.0.9")}},
+		"second removed": {[]string{"10.0.0.1", "10.0.0.2"}, []string{"10.0.0.1"}, floating("f1", "p1", "10.0.0.1") + "," + floating("f2", "p1", "10.0.0.2"),
+			"10.0.0.1", nil, []request{attach("f2", nil, nil), change("10.0.0.1")}},
+		"failure with several": {[]string{"10.0.0.1", "10.0.0.2"}, nil, floating("f2", "p1", "10.0.0.2"),
+			"10.0.0.1", nil, []request{attach("f2", nil, nil), change("10.0.0.1"), attach("f2", "p1", "10.0.0.2")}},
+	} {
 		t.Run(name, func(t *testing.T) {
 			replies := map[string]string{
-				"GET /v2.0/floatingips":    `{"floatingips":[{"id":"f0","port_id":null},{"id":"f1","port_id":"p1"},{"id":"f2","port_id":"p2"}]}`,
+				"GET /v2.0/ports/p1":       port(tc.before...),
+				"GET /v2.0/floatingips":    `{"floatingips":[` + tc.floating + `]}`,
 				"PUT /v2.0/floatingips/f1": `{"floatingip":{"id":"f1"}}`,
+				"PUT /v2.0/floatingips/f2": `{"floatingip":{"id":"f2"}}`,
 			}
-			if portReply != "" {
-				replies["PUT /v2.0/ports/p1"] = portReply
+			if tc.after != nil {
+				replies["PUT /v2.0/ports/p1"] = port(tc.after...)
 			}
 			backend, requests := fakeAPI(t, replies)
-			if _, err := backend.SetPortIP(t.Context(), "p1", "10.0.0.9"); (err == nil) != (portReply != "") {
+			if _, err := backend.SetPortIPs(t.Context(), "p1", tc.ip, tc.secondary); (err == nil) != (tc.after != nil) {
 				t.Errorf("got %v", err)
 			}
-			float := func(port any) request {
-				return request{"PUT", "/v2.0/floatingips/f1", map[string]any{"floatingip": map[string]any{"port_id": port}}}
-			}
-			want := []request{float(nil),
-				{"PUT", "/v2.0/ports/p1", map[string]any{"port": map[string]any{"fixed_ips": []any{map[string]any{"ip_address": "10.0.0.9"}}}}},
-				float("p1")}
-			if got := requests()[1:]; !reflect.DeepEqual(got, want) {
-				t.Errorf("got\n%v, want\n%v", got, want)
+			got := slices.DeleteFunc(slices.Clone(requests()), func(r request) bool { return r.Method == http.MethodGet })
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got\n%v, want\n%v", got, tc.want)
 			}
 		})
 	}

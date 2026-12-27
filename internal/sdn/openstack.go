@@ -394,6 +394,9 @@ func (o *openStack) port(ctx context.Context, w wirePort) (*Port, error) {
 	port := &Port{ID: w.ID, NetworkID: w.NetworkID, NICID: w.DeviceID, Name: w.Name, MAC: w.MAC}
 	if len(w.FixedIPs) > 0 {
 		port.IP = w.FixedIPs[0].IP
+		for _, fixed := range w.FixedIPs[1:] {
+			port.SecondaryIPs = append(port.SecondaryIPs, fixed.IP)
+		}
 	}
 	for _, id := range w.SecurityGroups {
 		if strings.EqualFold(id, defaultGroup) {
@@ -462,8 +465,12 @@ func (o *openStack) CreatePort(ctx context.Context, port Port) (*Port, error) {
 		}
 		b["security_groups"] = groups
 	}
-	if port.IP != "" {
-		b["fixed_ips"] = []wireIP{{IP: port.IP}}
+	fixed, err := o.fixedIPs(ctx, port.NetworkID, port.IP, port.SecondaryIPs)
+	if err != nil {
+		return nil, err
+	}
+	if len(fixed) > 0 {
+		b["fixed_ips"] = fixed
 	}
 	return o.extractPort(ctx, ports.Create(ctx, o.network, b))
 }
@@ -497,36 +504,94 @@ func (o *openStack) portGroups(ctx context.Context, ids []string) ([]string, err
 	return ids, nil
 }
 
-// SetPortIP takes the floating IPs away from the port for the change. ovirt-provider-ovn
-// does not update them, they would lead to the old address.
-func (o *openStack) SetPortIP(ctx context.Context, id, ip string) (_ *Port, err error) {
+// fixedIPs are the addresses in a request. Any free address besides given ones needs
+// an entry with the subnet.
+func (o *openStack) fixedIPs(ctx context.Context, networkID, ip string, secondary []string) ([]wireIP, error) {
+	fixed := []wireIP{}
+	switch {
+	case ip != "":
+		fixed = append(fixed, wireIP{IP: ip})
+	case len(secondary) > 0:
+		pages, err := subnets.List(o.network, subnets.ListOpts{NetworkID: networkID}).AllPages(ctx)
+		if err != nil {
+			return nil, translate(err)
+		}
+		found, err := subnets.ExtractSubnets(pages)
+		if err != nil {
+			return nil, err
+		}
+		i := slices.IndexFunc(found, func(s subnets.Subnet) bool { return s.NetworkID == networkID })
+		if i < 0 {
+			return nil, fmt.Errorf("network %s has no subnet for the addresses %v", networkID, secondary)
+		}
+		fixed = append(fixed, wireIP{SubnetID: found[i].ID})
+	}
+	for _, ip := range secondary {
+		fixed = append(fixed, wireIP{IP: ip})
+	}
+	return fixed, nil
+}
+
+// SetPortIPs detaches the floating IPs of the addresses that go away for the change.
+// ovirt-provider-ovn refuses it otherwise, before 1.5.0 they would lead to the old
+// address.
+func (o *openStack) SetPortIPs(ctx context.Context, id, ip string, secondary []string) (*Port, error) {
+	before, err := o.extractPort(ctx, ports.Get(ctx, o.network, id))
+	if err != nil {
+		return nil, err
+	}
+	fixed, err := o.fixedIPs(ctx, before.NetworkID, ip, secondary)
+	if err != nil {
+		return nil, err
+	}
 	floating, err := o.floatingIPsOfPort(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	floating = slices.DeleteFunc(floating, func(f FloatingIP) bool {
+		return slices.ContainsFunc(fixed, func(w wireIP) bool { return w.IP == f.PortIP })
+	})
+
+	after, err := o.changeIPs(ctx, id, fixed, floating)
 	// Also after a failure or an interrupt, the port must not lose them.
-	defer func() {
-		attachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		defer cancel()
-		for _, floatingID := range floating {
-			if attachErr := o.setFloatingIPPort(attachCtx, floatingID, id); attachErr != nil {
-				err = errors.Join(err, fmt.Errorf("failed to give floating IP %s back to port %s: %w", floatingID, id, attachErr))
+	attachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	for _, f := range floating {
+		target := f
+		if err == nil {
+			if f.PortIP != before.IP {
+				continue
 			}
+			target.PortIP = after.IP
 		}
-	}()
-	for _, floatingID := range floating {
-		if err := o.setFloatingIPPort(ctx, floatingID, nil); err != nil {
-			return nil, err
+		port := before
+		if after != nil {
+			port = after
+		}
+		if len(port.SecondaryIPs) == 0 {
+			// there is no choice, and old versions refuse the attribute
+			target.PortIP = ""
+		}
+		if attachErr := o.attachFloatingIP(attachCtx, target); attachErr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to give floating IP %s back to port %s: %w", f.IP, id, attachErr))
 		}
 	}
-	fixed := []wireIP{}
-	if ip != "" {
-		fixed = append(fixed, wireIP{IP: ip})
+	if err != nil {
+		return nil, err
+	}
+	return after, nil
+}
+
+func (o *openStack) changeIPs(ctx context.Context, id string, fixed []wireIP, detach []FloatingIP) (*Port, error) {
+	for _, f := range detach {
+		if err := o.attachFloatingIP(ctx, FloatingIP{ID: f.ID}); err != nil {
+			return nil, err
+		}
 	}
 	return o.extractPort(ctx, ports.Update(ctx, o.network, id, update{body{"fixed_ips": fixed}}))
 }
 
-func (o *openStack) floatingIPsOfPort(ctx context.Context, portID string) ([]string, error) {
+func (o *openStack) floatingIPsOfPort(ctx context.Context, portID string) ([]FloatingIP, error) {
 	pages, err := floatingips.List(o.network, floatingips.ListOpts{PortID: portID}).AllPages(ctx)
 	if err != nil {
 		return nil, translate(err)
@@ -535,18 +600,18 @@ func (o *openStack) floatingIPsOfPort(ctx context.Context, portID string) ([]str
 	if err := floatingips.ExtractFloatingIPsInto(pages, &found); err != nil {
 		return nil, err
 	}
-	var ids []string
+	var result []FloatingIP
 	for _, w := range found {
 		if value(w.PortID) == portID {
-			ids = append(ids, w.ID)
+			result = append(result, w.floatingIP())
 		}
 	}
-	return ids, nil
+	return result, nil
 }
 
-// setFloatingIPPort takes nil for no port.
-func (o *openStack) setFloatingIPPort(ctx context.Context, id string, portID any) error {
-	return translate(floatingips.Update(ctx, o.network, id, update{body{"port_id": portID}}).Err)
+// attachFloatingIP changes only the port and its address, no port detaches it.
+func (o *openStack) attachFloatingIP(ctx context.Context, floatingIP FloatingIP) error {
+	return translate(floatingips.Update(ctx, o.network, floatingIP.ID, update{floatingIPTarget(floatingIP)}).Err)
 }
 
 type wireRouter struct {
@@ -656,6 +721,11 @@ type wireFloatingIP struct {
 	Description string  `json:"description"`
 	IP          string  `json:"floating_ip_address"`
 	PortID      *string `json:"port_id"`
+	PortIP      *string `json:"fixed_ip_address"`
+}
+
+func (w wireFloatingIP) floatingIP() FloatingIP {
+	return FloatingIP{ID: w.ID, NetworkID: w.NetworkID, Description: w.Description, IP: w.IP, PortID: value(w.PortID), PortIP: value(w.PortIP)}
 }
 
 func extractFloatingIP(r extractor) (*FloatingIP, error) {
@@ -663,15 +733,25 @@ func extractFloatingIP(r extractor) (*FloatingIP, error) {
 	if err := r.ExtractIntoStructPtr(&w, "floatingip"); err != nil {
 		return nil, translate(err)
 	}
-	return &FloatingIP{ID: w.ID, NetworkID: w.NetworkID, Description: w.Description, IP: w.IP, PortID: value(w.PortID)}, nil
+	floatingIP := w.floatingIP()
+	return &floatingIP, nil
 }
 
-// floatingIPBody has a port of null for none, without one an update would keep it.
-func floatingIPBody(floatingIP FloatingIP) body {
-	b := body{"description": floatingIP.Description, "port_id": nil}
+// floatingIPTarget has a port of null for none, without one an update would keep it.
+func floatingIPTarget(floatingIP FloatingIP) body {
+	b := body{"port_id": nil}
 	if floatingIP.PortID != "" {
 		b["port_id"] = floatingIP.PortID
+		if floatingIP.PortIP != "" {
+			b["fixed_ip_address"] = floatingIP.PortIP
+		}
 	}
+	return b
+}
+
+func floatingIPBody(floatingIP FloatingIP) body {
+	b := floatingIPTarget(floatingIP)
+	b["description"] = floatingIP.Description
 	return b
 }
 

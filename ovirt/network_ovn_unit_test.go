@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
+
+	"github.com/ovirt/terraform-provider-ovirt/internal/sdn"
 )
 
 // The engine has an OVN network once in every data center. Taking one for the other
@@ -55,6 +57,43 @@ func TestIsOtherNetwork(t *testing.T) {
 	} {
 		if got, err := isOtherNetwork(conn, tc.before, tc.after); err != nil || got != tc.want {
 			t.Errorf("%q to %q: got %t, %v", tc.before, tc.after, got, err)
+		}
+	}
+}
+
+func TestPortSettingsFirstIP(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before, after portSettings
+		want          string
+	}{
+		"configured":           {portSettings{}, portSettings{ip: "10.0.0.9"}, "10.0.0.9"},
+		"never configured":     {portSettings{}, portSettings{secondary: []string{"10.0.0.2"}}, "10.0.0.1"},
+		"not configured now":   {portSettings{ip: "10.0.0.1"}, portSettings{secondary: []string{"10.0.0.2"}}, ""},
+		"becomes a second one": {portSettings{}, portSettings{secondary: []string{"10.0.0.1"}}, ""},
+	} {
+		if got := tc.after.firstIP(tc.before, "10.0.0.1"); got != tc.want {
+			t.Errorf("%s: got %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestAddressForFloatingIP(t *testing.T) {
+	one := &sdn.Port{IP: "10.0.0.1"}
+	two := &sdn.Port{IP: "10.0.0.1", SecondaryIPs: []string{"10.0.0.2"}}
+	for _, tc := range []struct {
+		port             *sdn.Port
+		configured, want string
+		fails            bool
+	}{
+		{one, "", "", false},
+		{one, "10.0.0.1", "", false},
+		{one, "10.0.0.2", "", true},
+		{two, "", "10.0.0.1", false},
+		{two, "10.0.0.2", "10.0.0.2", false},
+		{two, "10.0.0.3", "", true},
+	} {
+		if got, err := addressForFloatingIP(tc.port, tc.configured); got != tc.want || (err != nil) != tc.fails {
+			t.Errorf("%v, %q: got %q, %v", tc.port, tc.configured, got, err)
 		}
 	}
 }

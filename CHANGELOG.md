@@ -6,7 +6,8 @@
   - New resources `ovirt_subnet`, `ovirt_security_group`, `ovirt_security_group_rule`, `ovirt_router`,
     `ovirt_router_interface`, `ovirt_floating_ip`, `ovirt_load_balancer`, `ovirt_load_balancer_listener` and
     `ovirt_load_balancer_member`
-  - `ip_address` of a single vNIC (`nics` of `ovirt_vm`, `ovirt_vnic`)
+  - `ip_address` and `secondary_ip_addresses` of a single vNIC (`nics` of `ovirt_vm`, `ovirt_vnic`), the latter needs
+    ovirt-provider-ovn 1.5.0
   - `security_group_ids` of a single vNIC (`nics` of `ovirt_vm`, `ovirt_vnic`) and of `ovirt_vnic_profile`
 - `ovirt_network`: `cluster_ids` attaches the network to clusters
 - `ovirt_vnic_profile`: profiles of OVN networks have no network filter. With the default one of the engine, no VM started

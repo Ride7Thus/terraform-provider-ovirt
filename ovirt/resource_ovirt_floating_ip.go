@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/customdiff"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -57,6 +58,13 @@ func resourceOvirtFloatingIP(c *providerContext) *schema.Resource {
 				RequiredWith: []string{"vm_id"},
 				Description:  "Name of the vNIC of the VM",
 			},
+			"nic_ip_address": {
+				Type:         schema.TypeString,
+				Optional:     true,
+				RequiredWith: []string{"vm_id"},
+				ValidateFunc: validation.IsIPv4Address,
+				Description:  "Address of the vNIC, ip_address or one of secondary_ip_addresses, the first one if not set",
+			},
 			"load_balancer_id": {
 				Type:          schema.TypeString,
 				Optional:      true,
@@ -71,47 +79,66 @@ func resourceOvirtFloatingIP(c *providerContext) *schema.Resource {
 	}
 }
 
-// floatingIPPort returns the port of the configured target, or an empty ID. A vNIC that
-// was never in use gets its port now, the engine takes it at the start of the VM.
-func (c *providerContext) floatingIPPort(ctx context.Context, conn *ovirtsdk4.Connection, d *schema.ResourceData, providerID string) (string, error) {
+// floatingIPTarget returns the port of the configured target and its address. No port is
+// an empty ID, the address is needed only if the port has several. A vNIC that was never
+// in use gets its port now, the engine takes it at the start of the VM.
+func (c *providerContext) floatingIPTarget(ctx context.Context, conn *ovirtsdk4.Connection, d *schema.ResourceData, providerID string) (portID, ip string, err error) {
 	if id := d.Get("load_balancer_id").(string); id != "" {
 		backend, _, err := c.networkBackend(ctx, conn, providerID)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		balancer, err := backend.LoadBalancer(ctx, id)
 		if err != nil {
-			return "", fmt.Errorf("load balancer %s: %w", id, err)
+			return "", "", fmt.Errorf("load balancer %s: %w", id, err)
 		}
-		return balancer.PortID, nil
+		return balancer.PortID, "", nil
 	}
 	vmID, name := d.Get("vm_id").(string), d.Get("nic_name").(string)
 	if vmID == "" {
-		return "", nil
+		return "", "", nil
 	}
 	ids, err := vmNICIDs(conn, vmID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	id, ok := ids[name]
 	if !ok {
-		return "", fmt.Errorf("VM %s has no vNIC %s", vmID, name)
+		return "", "", fmt.Errorf("VM %s has no vNIC %s", vmID, name)
 	}
 	n, err := c.findOVNNIC(ctx, conn, vmID, id)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if n.providerID != providerID {
-		return "", fmt.Errorf("vNIC %s and the floating IP belong to different network providers", name)
+		return "", "", fmt.Errorf("vNIC %s and the floating IP belong to different network providers", name)
 	}
 	port, err := n.backend.PortOfNIC(ctx, id)
 	if errors.Is(err, sdn.ErrNotFound) {
 		port, err = n.createPort(ctx, portSettings{})
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return port.ID, nil
+	ip, err = addressForFloatingIP(port, d.Get("nic_ip_address").(string))
+	if err != nil {
+		return "", "", fmt.Errorf("vNIC %s: %w", name, err)
+	}
+	return port.ID, ip, nil
+}
+
+// addressForFloatingIP selects the first address by default. It is empty if there is no
+// choice, versions of ovirt-provider-ovn before 1.5.0 refuse a selection.
+func addressForFloatingIP(port *sdn.Port, configured string) (string, error) {
+	switch {
+	case configured != "" && configured != port.IP && !slices.Contains(port.SecondaryIPs, configured):
+		return "", fmt.Errorf("it does not have the address %s", configured)
+	case len(port.SecondaryIPs) == 0:
+		return "", nil
+	case configured == "":
+		return port.IP, nil
+	}
+	return configured, nil
 }
 
 func (c *providerContext) resourceOvirtFloatingIPCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
@@ -120,7 +147,7 @@ func (c *providerContext) resourceOvirtFloatingIPCreate(ctx context.Context, d *
 	if err != nil {
 		return err
 	}
-	portID, err := c.floatingIPPort(ctx, conn, d, providerID)
+	portID, portIP, err := c.floatingIPTarget(ctx, conn, d, providerID)
 	if err != nil {
 		return err
 	}
@@ -129,6 +156,7 @@ func (c *providerContext) resourceOvirtFloatingIPCreate(ctx context.Context, d *
 		Description: d.Get("description").(string),
 		IP:          d.Get("ip_address").(string),
 		PortID:      portID,
+		PortIP:      portIP,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to create a floating IP in network %s: %w", network.Name, err)
@@ -156,14 +184,8 @@ func (c *providerContext) resourceOvirtFloatingIPRead(ctx context.Context, d *sc
 	if err != nil {
 		return fmt.Errorf("network of floating IP %s: %w", floatingIP.IP, err)
 	}
-	attached, err := isFloatingIPAttached(ctx, conn, d, backend, floatingIP)
-	if err != nil {
+	if err := readFloatingIPTarget(ctx, conn, d, backend, floatingIP); err != nil {
 		return err
-	}
-	if !attached {
-		d.Set("vm_id", "")
-		d.Set("nic_name", "")
-		d.Set("load_balancer_id", "")
 	}
 	d.Set("network_provider_id", providerID)
 	d.Set("network_id", networkID)
@@ -171,35 +193,44 @@ func (c *providerContext) resourceOvirtFloatingIPRead(ctx context.Context, d *sc
 	return d.Set("description", floatingIP.Description)
 }
 
-// isFloatingIPAttached tells if the vNIC or load balancer in the state has the address. The VM of
-// another one is not known: a port has only the ID of the vNIC.
-func isFloatingIPAttached(ctx context.Context, conn *ovirtsdk4.Connection, d *schema.ResourceData, backend sdn.Backend, floatingIP *sdn.FloatingIP) (bool, error) {
+// readFloatingIPTarget clears what does not have the address any more. The VM of another
+// vNIC is not known: a port has only the ID of the vNIC.
+func readFloatingIPTarget(ctx context.Context, conn *ovirtsdk4.Connection, d *schema.ResourceData, backend sdn.Backend, floatingIP *sdn.FloatingIP) error {
 	vmID, balancerID := d.Get("vm_id").(string), d.Get("load_balancer_id").(string)
-	if floatingIP.PortID == "" || vmID == "" && balancerID == "" {
-		return false, nil
+	if vmID == "" && balancerID == "" {
+		return nil
 	}
-	if balancerID != "" {
+	attached := false
+	switch {
+	case floatingIP.PortID == "":
+	case balancerID != "":
 		balancer, err := backend.LoadBalancer(ctx, balancerID)
-		if errors.Is(err, sdn.ErrNotFound) {
-			return false, nil
+		if err != nil && !errors.Is(err, sdn.ErrNotFound) {
+			return err
 		}
-		return err == nil && balancer.PortID == floatingIP.PortID, err
+		attached = err == nil && balancer.PortID == floatingIP.PortID
+	default:
+		ids, err := vmNICIDs(conn, vmID)
+		if err != nil && !isNotFound(err) {
+			return err
+		}
+		port, err := backend.PortOfNIC(ctx, ids[d.Get("nic_name").(string)])
+		if err != nil && !errors.Is(err, sdn.ErrNotFound) {
+			return err
+		}
+		if attached = err == nil && port.ID == floatingIP.PortID; attached {
+			// the first address does not have to be configured
+			if d.Get("nic_ip_address").(string) != "" || floatingIP.PortIP != port.IP {
+				d.Set("nic_ip_address", floatingIP.PortIP)
+			}
+		}
 	}
-	ids, err := vmNICIDs(conn, vmID)
-	if isNotFound(err) {
-		return false, nil
+	if !attached {
+		for _, key := range []string{"vm_id", "nic_name", "nic_ip_address", "load_balancer_id"} {
+			d.Set(key, "")
+		}
 	}
-	if err != nil {
-		return false, err
-	}
-	port, err := backend.PortOfNIC(ctx, ids[d.Get("nic_name").(string)])
-	if errors.Is(err, sdn.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return port.ID == floatingIP.PortID, nil
+	return nil
 }
 
 func (c *providerContext) resourceOvirtFloatingIPUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
@@ -209,11 +240,11 @@ func (c *providerContext) resourceOvirtFloatingIPUpdate(ctx context.Context, d *
 	if err != nil {
 		return err
 	}
-	portID, err := c.floatingIPPort(ctx, conn, d, providerID)
+	portID, portIP, err := c.floatingIPTarget(ctx, conn, d, providerID)
 	if err != nil {
 		return err
 	}
-	if _, err := backend.UpdateFloatingIP(ctx, sdn.FloatingIP{ID: d.Id(), Description: d.Get("description").(string), PortID: portID}); err != nil {
+	if _, err := backend.UpdateFloatingIP(ctx, sdn.FloatingIP{ID: d.Id(), Description: d.Get("description").(string), PortID: portID, PortIP: portIP}); err != nil {
 		return fmt.Errorf("failed to update floating IP %s: %w", d.Get("ip_address"), err)
 	}
 	d.Partial(false)

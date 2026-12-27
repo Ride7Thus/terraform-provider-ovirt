@@ -31,8 +31,9 @@ func resourceOvirtVnic(c *providerContext) *schema.Resource {
 			State: schema.ImportStatePassthrough,
 		},
 		Schema: map[string]*schema.Schema{
-			"security_group_ids": nicSecurityGroupsSchema(),
-			"ip_address":         nicIPAddressSchema(),
+			"security_group_ids":     nicSecurityGroupsSchema(),
+			"ip_address":             nicIPAddressSchema(),
+			"secondary_ip_addresses": nicSecondaryIPAddressesSchema(),
 			"vm_id": {
 				Type:     schema.TypeString,
 				Required: true,
@@ -53,7 +54,7 @@ func resourceOvirtVnic(c *providerContext) *schema.Resource {
 }
 
 func vnicPortSettings(get func(string) interface{}) portSettings {
-	return portSettings{expandSortedSet(get("security_group_ids")), get("ip_address").(string)}
+	return portSettings{expandSortedSet(get("security_group_ids")), get("ip_address").(string), expandSortedSet(get("secondary_ip_addresses"))}
 }
 
 func (c *providerContext) resourceOvirtVnicCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
@@ -131,6 +132,7 @@ func (c *providerContext) resourceOvirtVnicRead(ctx context.Context, d *schema.R
 		return err
 	}
 	d.Set("ip_address", actual.ip)
+	d.Set("secondary_ip_addresses", actual.secondary)
 	return d.Set("security_group_ids", actual.groups)
 }
 

@@ -208,8 +208,9 @@ func resourceOvirtVM(c *providerContext) *schema.Resource {
 							Required: true,
 							ForceNew: true,
 						},
-						"security_group_ids": nicSecurityGroupsSchema(),
-						"ip_address":         nicIPAddressSchema(),
+						"security_group_ids":     nicSecurityGroupsSchema(),
+						"ip_address":             nicIPAddressSchema(),
+						"secondary_ip_addresses": nicSecondaryIPAddressesSchema(),
 						"mac": {
 							Type:     schema.TypeString,
 							Required: false,
@@ -1630,7 +1631,7 @@ func mergeNics(configured []interface{}, actual []map[string]interface{}) []map[
 				nic[key] = matched[i][key]
 			}
 		}
-		for _, key := range []string{"security_group_ids", "ip_address"} {
+		for _, key := range []string{"security_group_ids", "ip_address", "secondary_ip_addresses"} {
 			if value, ok := c.(map[string]interface{})[key]; ok {
 				nic[key] = value
 			}

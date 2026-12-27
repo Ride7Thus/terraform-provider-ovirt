@@ -69,8 +69,10 @@ type Port struct {
 	Name             string
 	MAC              string
 	SecurityGroupIDs []string
-	// IP is empty in a request for any free address.
+	// IP is the address the VM gets by DHCP, empty in a request for any free one.
 	IP string
+	// SecondaryIPs have to be configured in the VM.
+	SecondaryIPs []string
 }
 
 // Router connects subnets with each other and with an external network.
@@ -106,6 +108,9 @@ type FloatingIP struct {
 	IP string
 	// PortID is empty while nothing has the address.
 	PortID string
+	// PortIP is the address of the port it leads to. A request needs it only for a port
+	// with several addresses.
+	PortIP string
 }
 
 // LoadBalancer is an address whose listeners distribute connections.
@@ -189,8 +194,9 @@ type Backend interface {
 	CreatePort(ctx context.Context, port Port) (*Port, error)
 	// SetPortSecurityGroups replaces the groups, none stands for the default group.
 	SetPortSecurityGroups(ctx context.Context, id string, groupIDs []string) (*Port, error)
-	// SetPortIP fixes the address, an empty one stands for any free address.
-	SetPortIP(ctx context.Context, id, ip string) (*Port, error)
+	// SetPortIPs replaces all addresses, an empty ip stands for any free one. A floating
+	// IP follows the first address, it is detached from a secondary one that is removed.
+	SetPortIPs(ctx context.Context, id, ip string, secondary []string) (*Port, error)
 
 	Router(ctx context.Context, id string) (*Router, error)
 	CreateRouter(ctx context.Context, router Router) (*Router, error)
