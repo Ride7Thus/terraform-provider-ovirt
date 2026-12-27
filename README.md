@@ -1,10 +1,6 @@
 Terraform oVirt Provider plugin
 ===============================
 
-[![Build Status](https://travis-ci.org/oVirt/terraform-provider-ovirt.svg?branch=master)](https://travis-ci.org/oVirt/terraform-provider-ovirt)
-[![Go Report Card](https://goreportcard.com/badge/github.com/ovirt/terraform-provider-ovirt)](https://goreportcard.com/report/github.com/ovirt/terraform-provider-ovirt)
-
-
 This plugin allows Terraform to work with the oVirt Virtual Machine management platform.
 It requires oVirt 4.x. 
 
