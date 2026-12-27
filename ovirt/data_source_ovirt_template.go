@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/id"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
@@ -152,7 +151,7 @@ func templatesDescriptionAttributes(d *schema.ResourceData, templates []*ovirtsd
 		}
 		s = append(s, mapping)
 	}
-	d.SetId(id.UniqueId())
+	d.SetId(dataSourceID(d, "search", "name_regex", "latest"))
 	return d.Set("templates", s)
 }
 

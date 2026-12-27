@@ -25,6 +25,10 @@ func TestAccOvirtClustersDataSource_nameRegexFilter(t *testing.T) {
 data "ovirt_clusters" "name_regex_filtered" {
   name_regex = %q
 }
+
+output "whole" {
+  value = data.ovirt_clusters.name_regex_filtered
+}
 `, "^"+regexp.QuoteMeta(o.clusterName)+"$"),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtDataSourceID("data.ovirt_clusters.name_regex_filtered"),

@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"strconv"
 
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/id"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 
@@ -137,6 +136,6 @@ func dataCentersDescriptionAttributes(d *schema.ResourceData, dcs []*ovirtsdk4.D
 		}
 		s = append(s, mapping)
 	}
-	d.SetId(id.UniqueId())
+	d.SetId(dataSourceID(d, "search", "name_regex"))
 	return d.Set("datacenters", s)
 }

@@ -11,8 +11,6 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/id"
-
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
@@ -92,7 +90,7 @@ func dataSourceOvirtVNicProfilesRead(d *schema.ResourceData, meta interface{}) e
 	if len(s) == 0 {
 		return fmt.Errorf("your query returned no results, please change your search criteria and try again")
 	}
-	d.SetId(id.UniqueId())
+	d.SetId(dataSourceID(d, "name_regex", "network_id"))
 	err := d.Set("vnic_profiles", s)
 	return err
 }

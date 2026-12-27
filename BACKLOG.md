@@ -73,6 +73,6 @@ Known problems of the provider. Most of them come from the classic code base, a 
 |---|---|---|---|
 | PRV-1 | medium | fixed, review | `semaphoreProvider` reads its map outside the lock: a data race when several VMs join affinity groups. |
 | PRV-2 | low | open | Resources use the CRUD functions without a context, so Ctrl-C does not interrupt the waits. |
-| PRV-3 | low | open | Data sources get a new random `id` on every read. An output with the whole data source always shows a change. |
+| PRV-3 | low | fixed, engine | Data sources get a new random `id` on every read. An output with the whole data source always shows a change. |
 | PRV-4 | medium | fixed, engine | Most acceptance tests expect objects with fixed UUIDs of somebody's engine and cannot run elsewhere. The tests of `ovirt_host`, `ovirt_storage_domain` and `ovirt_user` are rewritten, but have not run yet. |
 | DOC-1 | low | fixed, review | `root_block_device`, `nic`, `hostcpu_passthrough`, `comment`, `description` of a VM and `disk_profile_id` of a disk are not documented. |
