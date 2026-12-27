@@ -60,6 +60,10 @@ func dataSourceOvirtDisks() *schema.Resource {
 							Type:     schema.TypeString,
 							Computed: true,
 						},
+						"disk_profile_id": {
+							Type:     schema.TypeString,
+							Computed: true,
+						},
 						"size": {
 							Type:     schema.TypeInt,
 							Computed: true,
@@ -171,7 +175,9 @@ func disksDescriptionAttributes(d *schema.ResourceData, disks []*ovirtsdk4.Disk,
 		if sparse, ok := v.Sparse(); ok {
 			mapping["sparse"] = sparse
 		}
-
+		if disk_profile, ok := v.DiskProfile(); ok {
+			mapping["disk_profile_id"] = disk_profile.MustId()
+		}
 		s = append(s, mapping)
 	}
 	d.SetId(resource.UniqueId())

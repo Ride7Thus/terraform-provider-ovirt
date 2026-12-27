@@ -60,6 +60,12 @@ func resourceOvirtDisk() *schema.Resource {
 				Optional: true,
 				ForceNew: true,
 			},
+			"disk_profile_id": {
+				Type:     schema.TypeString,
+				Computed: true,
+				Optional: true,
+				ForceNew: false,
+			},
 			"storage_domain_id": {
 				Type:     schema.TypeString,
 				Required: true,
@@ -112,6 +118,11 @@ func resourceOvirtDiskCreate(d *schema.ResourceData, meta interface{}) error {
 	}
 	if sparse, ok := d.GetOkExists("sparse"); ok {
 		diskBuilder.Sparse(sparse.(bool))
+	}
+	if _, ok := d.GetOkExists("disk_profile_id"); ok {
+		diskBuilder.DiskProfile(ovirtsdk4.NewDiskProfileBuilder().
+			Id(d.Get("disk_profile_id").(string)).
+			MustBuild())
 	}
 	disk, err := diskBuilder.Build()
 	if err != nil {
@@ -179,6 +190,12 @@ func resourceOvirtDiskUpdate(d *schema.ResourceData, meta interface{}) error {
 			return fmt.Errorf("Only size extension is supported")
 		}
 		paramDisk.ProvisionedSize(int64(newSize) * int64(math.Pow(2, 30)))
+		attributeUpdate = true
+	}
+	if d.HasChange("disk_profile_id") && d.Get("disk_profile_id").(string) != "" {
+		paramDisk.DiskProfile(ovirtsdk4.NewDiskProfileBuilder().
+			Id(d.Get("disk_profile_id").(string)).
+			MustBuild())
 		attributeUpdate = true
 	}
 
@@ -256,6 +273,9 @@ func resourceOvirtDiskRead(d *schema.ResourceData, meta interface{}) error {
 	}
 	if sparse, ok := disk.Sparse(); ok {
 		d.Set("sparse", sparse)
+	}
+	if disk_profile, ok := disk.DiskProfile(); ok {
+		d.Set("disk_profile_id", disk_profile.MustId())
 	}
 
 	return nil

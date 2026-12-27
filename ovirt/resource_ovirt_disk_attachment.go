@@ -7,6 +7,7 @@
 package ovirt
 
 import (
+	"fmt"
 	"log"
 	"time"
 
@@ -187,7 +188,8 @@ func resourceOvirtDiskAttachmentRead(d *schema.ResourceData, meta interface{}) e
 		AttachmentService(diskID)
 	attachmentResp, err := attachmentService.Get().Send()
 	if err != nil {
-		return err
+		log.Printf("[DEBUG] Failed to get DiskAttachment (%s): %s", d.Id(), err)
+		return fmt.Errorf("failed to get DiskAttachment (%s): %s", d.Id(), err)
 	}
 	attachment, ok := attachmentResp.Attachment()
 	if !ok {

@@ -13,6 +13,7 @@ import (
 	"log"
 	"math"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
@@ -55,8 +56,17 @@ func resourceOvirtVM(c *providerContext) *schema.Resource {
 				Type:     schema.TypeString,
 				Required: true,
 			},
+			"description": {
+				Type:     schema.TypeString,
+				Optional: true,
+			},
+			"comment": {
+				Type:     schema.TypeString,
+				Optional: true,
+			},
 			"cluster_id": {
 				Type:     schema.TypeString,
+				ForceNew: false, //Becouse we can change cluster in one arch without affect on VM
 				Required: true,
 			},
 			"status": {
@@ -80,6 +90,12 @@ func resourceOvirtVM(c *providerContext) *schema.Resource {
 				Type:     schema.TypeBool,
 				Optional: true,
 				Default:  false,
+			},
+			"hostcpu_passthrough": {
+				Type:          schema.TypeBool,
+				Optional:      true,
+				Default:       false,
+				ConflictsWith: []string{"auto_pinning_policy", "type"},
 			},
 			"lease_domain": {
 				Type:     schema.TypeString,
@@ -149,15 +165,41 @@ func resourceOvirtVM(c *providerContext) *schema.Resource {
 					},
 				},
 			},
+			"nic": {
+				Type:     schema.TypeList,
+				Computed: true,
+				MaxItems: 1,
+				Elem: &schema.Resource{
+					Schema: map[string]*schema.Schema{
+						"device_id": {
+							Type:     schema.TypeString,
+							Computed: true,
+						},
+						"name": {
+							Type:     schema.TypeString,
+							Computed: true,
+						},
+						"vnic_profile_id": {
+							Type:     schema.TypeString,
+							Computed: true,
+						},
+						"mac": {
+							Type:     schema.TypeString,
+							Computed: true,
+						},
+					},
+				},
+			},
 			"nics": {
 				Type:     schema.TypeList,
 				Optional: true,
+				Computed: true,
 				Elem: &schema.Resource{
 					Schema: map[string]*schema.Schema{
 						"name": {
 							Type:     schema.TypeString,
 							Required: true,
-							ForceNew: true,
+							ForceNew: false,
 						},
 						"vnic_profile_id": {
 							Type:     schema.TypeString,
@@ -186,6 +228,31 @@ func resourceOvirtVM(c *providerContext) *schema.Resource {
 							string(ovirtsdk4.BOOTDEVICE_NETWORK),
 						}, false,
 					),
+				},
+			},
+			"root_block_device": {
+				Type:     schema.TypeList,
+				Optional: true,
+				Computed: true,
+				MaxItems: 1,
+				Elem: &schema.Resource{
+					Schema: map[string]*schema.Schema{
+						"disk_id": {
+							Type:     schema.TypeString,
+							Computed: true,
+						},
+						"size": {
+							Type:        schema.TypeInt,
+							Computed:    true,
+							Optional:    true,
+							Description: "in GiB",
+						},
+						"disk_profile_id": {
+							Type:     schema.TypeString,
+							Computed: true,
+							Optional: true,
+						},
+					},
 				},
 			},
 			"block_device": {
@@ -439,6 +506,96 @@ func resourceOvirtVM(c *providerContext) *schema.Resource {
 	}
 }
 
+type PowerSeq []string
+
+var vmGaranteeShutdown PowerSeq = []string{"check_down", "shutdown", "check_down", "stop", "check_down", "exit"}
+var vmOnlyShutdown = []string{"check_down", "shutdown", "check_down", "exit"}
+var vmForcePoweroff = []string{"check_down", "stop", "check_down", "exit"}
+var vmStart = []string{"check_up", "start", "check_up", "exit"}
+
+func vmPowerSeqStart(conn *ovirtsdk4.Connection, d *schema.ResourceData, seq PowerSeq) (err error) {
+	var Vm *ovirtsdk4.Vm
+	vmService := conn.SystemService().VmsService().VmService(d.Id())
+
+	downStateConf := &resource.StateChangeConf{
+		Target:     []string{string(ovirtsdk4.VMSTATUS_DOWN)},
+		Refresh:    VMStateRefreshFunc(conn, d.Id()),
+		Timeout:    d.Timeout(schema.TimeoutDelete),
+		Delay:      10 * time.Second,
+		MinTimeout: 3 * time.Second,
+	}
+
+	upStateConf := &resource.StateChangeConf{
+		Target:     []string{string(ovirtsdk4.VMSTATUS_UP)},
+		Refresh:    VMStateRefreshFunc(conn, d.Id()),
+		Timeout:    d.Timeout(schema.TimeoutDelete),
+		Delay:      10 * time.Second,
+		MinTimeout: 3 * time.Second,
+	}
+
+	if getVMResp, err := vmService.Get().Send(); err != nil {
+		return fmt.Errorf("Error getting VM (%s): %s", d.Id(), err)
+	} else if vm, ok := getVMResp.Vm(); !ok {
+		return fmt.Errorf("VM (%s) not found: %s", d.Id(), err)
+	} else {
+		Vm = vm
+	}
+
+loop:
+	for i, t := range seq {
+		switch t {
+		case "check_down":
+			if i == 0 {
+				if Vm.MustStatus() == ovirtsdk4.VMSTATUS_DOWN {
+					break loop
+				}
+			} else if err == nil {
+				if _, err = downStateConf.WaitForState(); err == nil {
+					break loop
+				} else {
+					log.Printf("[DEBUG] Failed to wait for VM (%s) to become down after %s: %s", d.Id(), seq[i-1], err)
+				}
+			} else {
+				err = fmt.Errorf("error %s VM (%s) before action: %s", seq[i-1], d.Id(), err)
+				break loop
+			}
+		case "check_up":
+			if i == 0 {
+				if Vm.MustStatus() == ovirtsdk4.VMSTATUS_UP {
+					break loop
+				}
+			} else if err == nil {
+				if _, err = upStateConf.WaitForState(); err == nil {
+					break loop
+				} else {
+					log.Printf("[DEBUG] Failed to wait for VM (%s) to become up after %s: %s", d.Id(), seq[i-1], err)
+				}
+			} else {
+				err = fmt.Errorf("error %s VM (%s) before action: %s", seq[i-1], d.Id(), err)
+				break loop
+			}
+		case "start":
+			_, err = vmService.Start().Send()
+		case "shutdown":
+			_, err = vmService.Shutdown().Send()
+		case "stop":
+			_, err = vmService.Stop().Send()
+		case "exit":
+			err = fmt.Errorf("error waiting for VM (%s) to be %s: %s", d.Id(), seq[0], err)
+		}
+	}
+	return err
+}
+
+func AnyTrue(array []bool) bool {
+	for _, b := range array {
+		if b {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *providerContext) resourceOvirtVMCreate(d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
@@ -469,6 +626,14 @@ func (c *providerContext) resourceOvirtVMCreate(d *schema.ResourceData, meta int
 
 	vmBuilder := ovirtsdk4.NewVmBuilder().
 		Name(d.Get("name").(string))
+
+	if comment, ok := d.GetOk("comment"); ok {
+		vmBuilder.Comment(comment.(string))
+	}
+
+	if description, ok := d.GetOk("description"); ok {
+		vmBuilder.Description(description.(string))
+	}
 
 	if memory, ok := d.GetOk("memory"); ok {
 		// memory is specified in MB
@@ -537,6 +702,24 @@ func (c *providerContext) resourceOvirtVMCreate(d *schema.ResourceData, meta int
 		Build()
 	if err != nil {
 		return err
+	}
+
+	if hostCPUPassThrough, ok := d.GetOkExists("hostcpu_passthrough"); ok {
+		if hostCPUPassThrough.(bool) {
+			cpu.SetMode(ovirtsdk4.CPUMODE_HOST_PASSTHROUGH)
+			hostsInCluster, err := ovirtGetHostsInCluster(cluster, meta)
+			if err != nil {
+				return err
+			}
+			placementPolicyBuilder := ovirtsdk4.NewVmPlacementPolicyBuilder()
+			placementPolicy, err := placementPolicyBuilder.Hosts(hostsInCluster).Build()
+			if err != nil {
+				return fmt.Errorf("failed to build the placement policy of the vm: %v", err)
+			}
+			vmBuilder.PlacementPolicy(placementPolicy)
+		} else {
+			cpu.SetMode(ovirtsdk4.CPUMODE_HOST_MODEL)
+		}
 	}
 	vmBuilder.Cpu(cpu)
 
@@ -849,6 +1032,14 @@ func (c *providerContext) resourceOvirtVMCreate(d *schema.ResourceData, meta int
 		}
 	}
 
+	if _, rootblockDeviceOk := d.GetOk("root_block_device"); rootblockDeviceOk {
+		log.Printf("[DEBUG] Update root disk params")
+		err = ovirtModifyRootDevice(d, meta)
+		if err != nil {
+			return err
+		}
+	}
+
 	autoStart := d.Get("auto_start").(bool)
 	if autoStart {
 		// Try to start VM
@@ -967,6 +1158,20 @@ func resourceOvirtVMUpdate(d *schema.ResourceData, meta interface{}) error {
 	vmService := conn.SystemService().VmsService().VmService(d.Id())
 	vmBuilder := ovirtsdk4.NewVmBuilder()
 	attributeUpdated := false
+	attributeNeedReboot := AnyTrue([]bool{
+		d.HasChange("cores"),
+		d.HasChange("threads"),
+		d.HasChange("sockets"),
+		d.HasChange("memory"),
+		d.HasChange("hostcpu_passthrough"),
+	})
+
+	if attributeNeedReboot {
+		conn := meta.(*ovirtsdk4.Connection)
+		if err := vmPowerSeqStart(conn, d, vmOnlyShutdown); err != nil {
+			return fmt.Errorf("error to shutdown VM %s for apply changes", d.Id())
+		}
+	}
 
 	// Block that update VM Basic parameters:
 	// Name, Memory, Cluster, CPU params
@@ -974,14 +1179,43 @@ func resourceOvirtVMUpdate(d *schema.ResourceData, meta interface{}) error {
 		vmBuilder.Name(name.(string))
 	}
 
-	if memory, ok := d.GetOk("memory"); ok {
-		// memory is specified in MB
-		vmBuilder.Memory(int64(memory.(int)) * int64(math.Pow(2, 20)))
+	if _, ok := d.GetOk("comment"); ok {
+		if old, new := d.GetChange("comment"); old != new {
+			vmService.Update().
+				Vm(
+					ovirtsdk4.NewVmBuilder().
+						Comment(new.(string)).
+						MustBuild()).
+				Send()
+		}
 	}
-	memoryPolicyBuilder := ovirtsdk4.NewMemoryPolicyBuilder()
-	if maximumMemory, ok := d.GetOk("maximum_memory"); ok {
-		// memory is specified in MB
-		memoryPolicyBuilder.Max(int64(maximumMemory.(int)) * int64(math.Pow(2, 20)))
+
+	if _, ok := d.GetOk("description"); ok {
+		if old, new := d.GetChange("description"); old != new {
+			vmService.Update().
+				Vm(
+					ovirtsdk4.NewVmBuilder().
+						Description(new.(string)).
+						MustBuild()).
+				Send()
+		}
+	}
+
+	if d.HasChange("memory") {
+		memoryPolicyBuilder := ovirtsdk4.NewMemoryPolicyBuilder()
+		if memory, ok := d.GetOk("memory"); ok {
+			// memory is specified in MB
+			vmBuilder.Memory(int64(memory.(int)) * int64(math.Pow(2, 20)))
+		}
+		if old, new := d.GetChange("memory"); old.(int) > new.(int) {
+			memoryPolicyBuilder.Guaranteed(int64(new.(int)) * int64(math.Pow(2, 20)))
+		} else if new.(int) > old.(int) {
+			if maximumMemory, ok := d.GetOkExists("maximum_memory"); ok && maximumMemory.(int) >= new.(int) {
+				memoryPolicyBuilder.Max(int64(maximumMemory.(int)) * int64(math.Pow(2, 20)))
+			} else {
+				memoryPolicyBuilder.Max(int64(new.(int)) * int64(math.Pow(2, 20)))
+			}
+		}
 		memoryPolicy, err := memoryPolicyBuilder.Build()
 		if err != nil {
 			return err
@@ -989,17 +1223,9 @@ func resourceOvirtVMUpdate(d *schema.ResourceData, meta interface{}) error {
 		vmBuilder.MemoryPolicy(memoryPolicy)
 	}
 
-	cluster, err := ovirtsdk4.NewClusterBuilder().
-		Id(d.Get("cluster_id").(string)).Build()
-	if err != nil {
-		return err
-	}
-	vmBuilder.Cluster(cluster)
-
 	if ha, ok := d.GetOkExists("high_availability"); ok {
 		highAvailability, err := ovirtsdk4.NewHighAvailabilityBuilder().
 			Enabled(ha.(bool)).Build()
-
 		if err != nil {
 			return err
 		}
@@ -1038,6 +1264,15 @@ func resourceOvirtVMUpdate(d *schema.ResourceData, meta interface{}) error {
 	if err != nil {
 		return err
 	}
+	if d.HasChange("hostcpu_passthrough") {
+		if hostCPUPassThrough, ok := d.GetOkExists("hostcpu_passthrough"); ok {
+			if hostCPUPassThrough.(bool) {
+				cpu.SetMode(ovirtsdk4.CPUMODE_HOST_PASSTHROUGH)
+			} else {
+				cpu.SetMode(ovirtsdk4.CPUMODE_HOST_MODEL)
+			}
+		}
+	}
 	vmBuilder.Cpu(cpu)
 
 	if cp, ok := d.GetOkExists("custom_properties"); ok {
@@ -1075,6 +1310,14 @@ func resourceOvirtVMUpdate(d *schema.ResourceData, meta interface{}) error {
 	if err != nil {
 		log.Printf("[DEBUG] Error updating the VM (%s)", d.Get("name").(string))
 		return err
+	}
+
+	if d.HasChange("root_block_device.0") && !d.IsNewResource() {
+		log.Printf("[DEBUG] Update root disk params")
+		err = ovirtModifyRootDevice(d, meta)
+		if err != nil {
+			return err
+		}
 	}
 
 	// Check status and Start/Stop VM
@@ -1148,6 +1391,12 @@ func resourceOvirtVMUpdate(d *schema.ResourceData, meta interface{}) error {
 	}
 
 	d.Partial(false)
+	if attributeNeedReboot {
+		conn := meta.(*ovirtsdk4.Connection)
+		if err := vmPowerSeqStart(conn, d, vmStart); err != nil {
+			return fmt.Errorf("error to up VM %s after apply changes", d.Id())
+		}
+	}
 	return resourceOvirtVMRead(d, meta)
 }
 
@@ -1171,6 +1420,8 @@ func resourceOvirtVMRead(d *schema.ResourceData, meta interface{}) error {
 		return nil
 	}
 	d.Set("name", vm.MustName())
+	d.Set("comment", vm.MustComment())
+	d.Set("description", vm.MustDescription())
 	// memory is specified in MB
 	d.Set("memory", vm.MustMemory()/int64(math.Pow(2, 20)))
 	d.Set("status", vm.MustStatus())
@@ -1182,6 +1433,10 @@ func resourceOvirtVMRead(d *schema.ResourceData, meta interface{}) error {
 
 	if it, ok := vm.InstanceType(); ok {
 		d.Set("instance_type_id", it.MustId())
+	}
+
+	if mode, ok := vm.MustCpu().Mode(); ok {
+		d.Set("hostcpu_passthrough", (mode == ovirtsdk4.CPUMODE_HOST_PASSTHROUGH))
 	}
 
 	err = d.Set(
@@ -1222,6 +1477,50 @@ func resourceOvirtVMRead(d *schema.ResourceData, meta interface{}) error {
 		}
 	}
 
+	if bootDiskId, _ := findVMBootDiskAttachmentID(conn.SystemService().VmsService().VmService(d.Id())); bootDiskId != "" {
+		getDiskResp := conn.SystemService().DisksService().DiskService(bootDiskId).Get().MustSend()
+		var result []map[string]interface{}
+		data := map[string]interface{}{
+			"disk_id":         getDiskResp.MustDisk().MustId(),
+			"size":            (getDiskResp.MustDisk().MustProvisionedSize() / int64(math.Pow(2, 30))),
+			"disk_profile_id": getDiskResp.MustDisk().MustDiskProfile().MustId(),
+		}
+		result = append(result, data)
+		d.Set("root_block_device", result)
+	}
+
+	if nics := findOvirtVMNicAttachments(conn.SystemService().VmsService().VmService(d.Id())); nics != nil {
+		var result []map[string]interface{}
+		d.Set("nic", append(result, nics[0]))
+		if d_nics, ok := d.GetOk("nics"); ok {
+			result = make([]map[string]interface{}, 0)
+			for x, d_nic := range d_nics.([]interface{}) {
+				if len(nics) <= x {
+					break
+				}
+				nic := d_nic.(map[string]interface{})
+				if len(nic["name"].(string)) != 0 {
+					nic["name"] = nics[x]["name"]
+				}
+				if len(nic["vnic_profile_id"].(string)) != 0 {
+					nic["vnic_profile_id"] = nics[x]["vnic_profile_id"]
+				}
+				if len(nic["mac"].(string)) != 0 {
+					nic["mac"] = nics[x]["mac"]
+				}
+				result = append(result, nic)
+			}
+			d.Set("nics", result)
+		} else {
+			result = make([]map[string]interface{}, 0)
+			data := map[string]interface{}{
+				"vnic_profile_id": nics[0]["vnic_profile_id"],
+			}
+			result = append(result, data)
+			d.Set("nics", result)
+		}
+	}
+
 	return nil
 }
 
@@ -1258,27 +1557,8 @@ func resourceOvirtVMDelete(d *schema.ResourceData, meta interface{}) error {
 		return nil
 	}
 
-	if vm.MustStatus() != ovirtsdk4.VMSTATUS_DOWN {
-		log.Printf("[DEBUG] VM (%s) status is %s and now poweroff", d.Id(), vm.MustStatus())
-		_, err := vmService.Stop().Send()
-		if err != nil {
-			return fmt.Errorf("Error powering off VM (%s) before deleting: %s", d.Id(), err)
-		}
-	}
-
-	log.Printf("[DEBUG] Wait for VM (%s) status to become down", d.Id())
-
-	downStateConf := &resource.StateChangeConf{
-		Target:     []string{string(ovirtsdk4.VMSTATUS_DOWN)},
-		Refresh:    VMStateRefreshFunc(conn, d.Id()),
-		Timeout:    d.Timeout(schema.TimeoutDelete),
-		Delay:      10 * time.Second,
-		MinTimeout: 3 * time.Second,
-	}
-	_, err = downStateConf.WaitForState()
-	if err != nil {
-		log.Printf("[DEBUG] Failed to wait for VM (%s) to become down: %s", d.Id(), err)
-		return fmt.Errorf("Error waiting for VM (%s) to be down: %s", d.Id(), err)
+	if err = vmPowerSeqStart(conn, d, vmGaranteeShutdown); err != nil {
+		return fmt.Errorf("error power off VM %s for destroy: %s", d.Id(), err)
 	}
 
 	if vm.MustDeleteProtected() {
@@ -1305,6 +1585,22 @@ func resourceOvirtVMDelete(d *schema.ResourceData, meta interface{}) error {
 			d.Id(), vm.MustTemplate().MustId(),
 		)
 		detachOnly = false
+
+		if vmDiskAttachments, err := getVMDiskAttachments(vmService); err != nil {
+			return fmt.Errorf("can't get disk attachments for vm (%s)", d.Id())
+		} else {
+			for _, vmDiskAttachment := range vmDiskAttachments {
+				if !vmDiskAttachment.MustBootable() {
+					log.Printf(
+						"[DEBUG] Try to deatach from VM (%s) not template (%s) disk %s",
+						d.Id(), vm.MustTemplate().MustId(), vmDiskAttachment.MustDisk().MustId(),
+					)
+					if err = ovirtDiskAttachmentDelete(d.Id(), vmDiskAttachment.MustDisk().MustId(), conn); err != nil {
+						return err
+					}
+				}
+			}
+		}
 	}
 
 	return resource.Retry(
@@ -1623,6 +1919,70 @@ func ovirtAttachDisks(s []interface{}, vmID string, meta interface{}) error {
 	return nil
 }
 
+func ovirtModifyRootDevice(d *schema.ResourceData, meta interface{}) error {
+	conn := meta.(*ovirtsdk4.Connection)
+	vmID := d.Id()
+	vmService := conn.SystemService().VmsService().VmService(vmID)
+	if diskID, err := findVMBootDiskAttachmentID(vmService); err != nil {
+		if err.Error() == "no bootable disk for the VM" {
+			return nil
+		}
+		return err
+	} else {
+		getDiskResp := conn.SystemService().DisksService().DiskService(diskID).Get().MustSend()
+		paramDisk := ovirtsdk4.NewDiskBuilder()
+		if d.IsNewResource() {
+			vmName := d.Get("name")
+			paramDisk.MustBuild().SetAlias(fmt.Sprintf("%s_root", vmName))
+		}
+		if size, ok := d.GetOk("root_block_device.0.size"); ok {
+			var newSize, oldSize int
+			if !d.IsNewResource() {
+				newSizeValue := getDiskResp.MustDisk().MustProvisionedSize()
+				newSize = int(newSizeValue)
+				oldSize = size.(int)
+			} else {
+				oldSizeValue, newSizeValue := d.GetChange("root_block_device.0.size")
+				oldSize = oldSizeValue.(int)
+				newSize = newSizeValue.(int)
+			}
+			if oldSize != newSize {
+				if oldSize > newSize {
+					return fmt.Errorf("only size extension is supported")
+				}
+				paramDisk.ProvisionedSize(int64(newSize) * int64(math.Pow(2, 30)))
+			} else {
+				paramDisk.ProvisionedSize(int64(oldSize) * int64(math.Pow(2, 30)))
+			}
+		}
+		if id, ok := d.GetOk("root_block_device.0.disk_profile_id"); ok {
+			paramDisk.DiskProfile(ovirtsdk4.NewDiskProfileBuilder().
+				Id(id.(string)).
+				MustBuild())
+		}
+		_, err := conn.SystemService().DisksService().DiskService(diskID).Update().Disk(paramDisk.MustBuild()).Send()
+		if err != nil {
+			return err
+		}
+		diskSchema := resourceOvirtDisk()
+		log.Printf("[DEBUG] Disk (%s) is updated and wait for ready (status is OK)", diskID)
+		okStateConf := &resource.StateChangeConf{
+			Target:     []string{string(ovirtsdk4.DISKSTATUS_OK)},
+			Refresh:    DiskStateRefreshFunc(conn, diskID),
+			Timeout:    *diskSchema.Timeouts.Update,
+			Delay:      10 * time.Second,
+			MinTimeout: 3 * time.Second,
+		}
+		_, err = okStateConf.WaitForState()
+		if err != nil {
+			log.Printf("[DEBUG] Failed to wait for Disk (%s) to become OK: %s", diskID, err)
+			return err
+		}
+		log.Printf("[DEBUG] Disk (%s) has been successfully updated", diskID)
+	}
+	return nil
+}
+
 // attachDisk will attach a disk to vm or update an existing one. Returns the
 // new attachment or error.
 func attachDisk(
@@ -1654,12 +2014,12 @@ func attachDisk(
 // findVMBootDiskAttachmentID returns the disk attachment id of
 // the bootable disk of a VM
 func findVMBootDiskAttachmentID(vmService *ovirtsdk4.VmService) (string, error) {
-	r, err := vmService.DiskAttachmentsService().List().Send()
+	vmDiskAttachments, err := getVMDiskAttachments(vmService)
 	if err != nil {
 		return "", err
 	}
 
-	for _, attachment := range r.MustAttachments().Slice() {
+	for _, attachment := range vmDiskAttachments {
 		bootable, ok := attachment.Bootable()
 		if ok && bootable {
 			return attachment.MustId(), nil
@@ -1667,6 +2027,35 @@ func findVMBootDiskAttachmentID(vmService *ovirtsdk4.VmService) (string, error) 
 	}
 
 	return "", fmt.Errorf("no bootable disk for the VM")
+}
+
+func getVMDiskAttachments(vmService *ovirtsdk4.VmService) ([]*ovirtsdk4.DiskAttachment, error) {
+	r, err := vmService.DiskAttachmentsService().List().Send()
+	if err != nil {
+		return nil, err
+	}
+
+	return r.MustAttachments().Slice(), nil
+}
+
+func findOvirtVMNicAttachments(VmService *ovirtsdk4.VmService) []map[string]interface{} {
+	nicService := VmService.NicsService()
+	nics, success := nicService.List().MustSend().Nics()
+	if !success {
+		return nil
+	} else {
+		var result []map[string]interface{}
+		for _, nic := range nics.Slice() {
+			data := map[string]interface{}{
+				"device_id":       nic.MustId(),
+				"name":            nic.MustName(),
+				"vnic_profile_id": nic.MustVnicProfile().MustId(),
+				"mac":             nic.MustMac().MustAddress(),
+			}
+			result = append(result, data)
+		}
+		return result
+	}
 }
 
 func flattenOvirtVMDiskAttachments(configured []*ovirtsdk4.DiskAttachment) []map[string]interface{} {
@@ -1718,7 +2107,7 @@ func flattenOvirtVMInitialization(configured *ovirtsdk4.Initialization) []map[st
 		initialization["user_name"] = v
 	}
 	if v, ok := configured.CustomScript(); ok {
-		initialization["custom_script"] = v
+		initialization["custom_script"] = strings.ReplaceAll(v, "&#10;", "\n")
 	}
 	if v, ok := configured.DnsServers(); ok {
 		initialization["dns_servers"] = v
@@ -1727,7 +2116,7 @@ func flattenOvirtVMInitialization(configured *ovirtsdk4.Initialization) []map[st
 		initialization["dns_search"] = v
 	}
 	if v, ok := configured.AuthorizedSshKeys(); ok {
-		initialization["authorized_ssh_key"] = v
+		initialization["authorized_ssh_key"] = strings.ReplaceAll(v, "&#10;", "\n")
 	}
 	if v, ok := configured.NicConfigurations(); ok {
 		initialization["nic_configuration"] = flattenOvirtVMInitializationNicConfigurations(v.Slice())
@@ -1776,6 +2165,59 @@ func getTemplateDiskAttachments(templateID string, meta interface{}) ([]*ovirtsd
 		return vs.Slice(), nil
 	}
 	return nil, nil
+}
+
+func ovirtDiskAttachmentDelete(vmID string, diskID string, conn *ovirtsdk4.Connection) error {
+
+	diskAttachmentService := conn.SystemService().
+		VmsService().
+		VmService(vmID).
+		DiskAttachmentsService().
+		AttachmentService(diskID)
+
+	// Ensure the disk attachment is not active
+	getResp, err := diskAttachmentService.Get().Send()
+	if err != nil {
+		log.Printf("[DEBUG] Failed to get DiskAttachment (%s:%s): %s", vmID, diskID, err)
+		return err
+	}
+	// If it's active, deactivate first
+	if getResp.MustAttachment().MustActive() {
+		log.Printf("[DEBUG] Now to deactivate DiskAttachment (%s:%s)", vmID, diskID)
+		_, err = diskAttachmentService.Update().
+			DiskAttachment(
+				ovirtsdk4.NewDiskAttachmentBuilder().
+					Active(false).
+					MustBuild()).
+			Send()
+		if err != nil {
+			log.Printf("[DEBUG] Failed to deactivate DiskAttachment (%s:%s): %s", vmID, diskID, err)
+			return err
+		}
+
+		log.Printf("[DEBUG] DiskAttachment (%s:%s) is updated and wait for inactive", vmID, diskID)
+		inactiveStateConf := &resource.StateChangeConf{
+			Target:     []string{"inactive"},
+			Refresh:    DiskAttachmentStateRefreshFunc(conn, vmID, diskID),
+			Timeout:    time.Duration(10 * time.Minute),
+			Delay:      10 * time.Second,
+			MinTimeout: 3 * time.Second,
+		}
+
+		_, err = inactiveStateConf.WaitForState()
+		if err != nil {
+			log.Printf("[DEBUG] Failed to wait for DiskAttachment (%s:%s) to become inactive: %s", vmID, diskID, err)
+			return err
+		}
+		log.Printf("[DEBUG] Disk (%s:%s) has became inactive", vmID, diskID)
+	}
+
+	_, err = diskAttachmentService.Remove().Send()
+	if err != nil {
+		log.Printf("[DEBUG] Failed to remove DiskAttachment (%s:%s): %s", vmID, diskID, err)
+		return err
+	}
+	return nil
 }
 
 func getAffinityGroups(conn *ovirtsdk4.Connection, cID string, agNames []string) (
