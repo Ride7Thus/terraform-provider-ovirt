@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -206,8 +207,9 @@ func TestUpdates(t *testing.T) {
 func TestPortIP(t *testing.T) {
 	port := `{"id":"p1","network_id":"n1","device_id":"nic1","device_owner":"oVirt","fixed_ips":[{"subnet_id":"s1","ip_address":"10.0.0.9"}]}`
 	backend, requests := fakeAPI(t, map[string]string{
-		"POST /v2.0/ports":   `{"port":` + port + `}`,
-		"PUT /v2.0/ports/p1": `{"port":` + port + `}`,
+		"POST /v2.0/ports":      `{"port":` + port + `}`,
+		"PUT /v2.0/ports/p1":    `{"port":` + port + `}`,
+		"GET /v2.0/floatingips": `{"floatingips":[]}`,
 	})
 	created, err := backend.CreatePort(t.Context(), Port{NetworkID: "n1", NICID: "nic1", IP: "10.0.0.9"})
 	if err != nil || created.IP != "10.0.0.9" {
@@ -219,8 +221,9 @@ func TestPortIP(t *testing.T) {
 		}
 	}
 	fixed := []any{map[string]any{"ip_address": "10.0.0.9"}}
+	changes := slices.DeleteFunc(requests(), func(r request) bool { return r.Method == http.MethodGet })
 	for i, want := range [][]any{fixed, fixed, {}} {
-		if got := requests()[i].Body["port"].(map[string]any)["fixed_ips"]; !reflect.DeepEqual(got, any(want)) {
+		if got := changes[i].Body["port"].(map[string]any)["fixed_ips"]; !reflect.DeepEqual(got, any(want)) {
 			t.Errorf("request %d has the addresses %v, want %v", i, got, want)
 		}
 	}
@@ -411,5 +414,33 @@ func TestNoLoadBalancers(t *testing.T) {
 	}
 	if _, err := backend.Listener(t.Context(), "l1"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("got %v", err)
+	}
+}
+
+// A floating IP has to follow the address of its port, also if the change fails.
+func TestPortIPWithFloatingIP(t *testing.T) {
+	for name, portReply := range map[string]string{"changed": `{"port":{"id":"p1"}}`, "failed": ""} {
+		t.Run(name, func(t *testing.T) {
+			replies := map[string]string{
+				"GET /v2.0/floatingips":    `{"floatingips":[{"id":"f0","port_id":null},{"id":"f1","port_id":"p1"},{"id":"f2","port_id":"p2"}]}`,
+				"PUT /v2.0/floatingips/f1": `{"floatingip":{"id":"f1"}}`,
+			}
+			if portReply != "" {
+				replies["PUT /v2.0/ports/p1"] = portReply
+			}
+			backend, requests := fakeAPI(t, replies)
+			if _, err := backend.SetPortIP(t.Context(), "p1", "10.0.0.9"); (err == nil) != (portReply != "") {
+				t.Errorf("got %v", err)
+			}
+			float := func(port any) request {
+				return request{"PUT", "/v2.0/floatingips/f1", map[string]any{"floatingip": map[string]any{"port_id": port}}}
+			}
+			want := []request{float(nil),
+				{"PUT", "/v2.0/ports/p1", map[string]any{"port": map[string]any{"fixed_ips": []any{map[string]any{"ip_address": "10.0.0.9"}}}}},
+				float("p1")}
+			if got := requests()[1:]; !reflect.DeepEqual(got, want) {
+				t.Errorf("got\n%v, want\n%v", got, want)
+			}
+		})
 	}
 }

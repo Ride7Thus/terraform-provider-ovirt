@@ -471,12 +471,56 @@ func (o *openStack) SetPortSecurityGroups(ctx context.Context, id string, groupI
 	return o.extractPort(ctx, ports.Update(ctx, o.network, id, update{body{"security_groups": groupIDs}}))
 }
 
-func (o *openStack) SetPortIP(ctx context.Context, id, ip string) (*Port, error) {
+// SetPortIP takes the floating IPs away from the port for the change. ovirt-provider-ovn
+// does not update them, they would lead to the old address.
+func (o *openStack) SetPortIP(ctx context.Context, id, ip string) (_ *Port, err error) {
+	floating, err := o.floatingIPsOfPort(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	// Also after a failure or an interrupt, the port must not lose them.
+	defer func() {
+		attachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		for _, floatingID := range floating {
+			if attachErr := o.setFloatingIPPort(attachCtx, floatingID, id); attachErr != nil {
+				err = errors.Join(err, fmt.Errorf("failed to give floating IP %s back to port %s: %w", floatingID, id, attachErr))
+			}
+		}
+	}()
+	for _, floatingID := range floating {
+		if err := o.setFloatingIPPort(ctx, floatingID, nil); err != nil {
+			return nil, err
+		}
+	}
 	fixed := []wireIP{}
 	if ip != "" {
 		fixed = append(fixed, wireIP{IP: ip})
 	}
 	return o.extractPort(ctx, ports.Update(ctx, o.network, id, update{body{"fixed_ips": fixed}}))
+}
+
+func (o *openStack) floatingIPsOfPort(ctx context.Context, portID string) ([]string, error) {
+	pages, err := floatingips.List(o.network, floatingips.ListOpts{PortID: portID}).AllPages(ctx)
+	if err != nil {
+		return nil, translate(err)
+	}
+	var found []wireFloatingIP
+	if err := floatingips.ExtractFloatingIPsInto(pages, &found); err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, w := range found {
+		if value(w.PortID) == portID {
+			ids = append(ids, w.ID)
+		}
+	}
+	return ids, nil
+}
+
+// setFloatingIPPort takes nil for no port.
+func (o *openStack) setFloatingIPPort(ctx context.Context, id string, portID any) error {
+	return translate(floatingips.Update(ctx, o.network, id, update{body{"port_id": portID}}).Err)
 }
 
 type wireRouter struct {

@@ -20,7 +20,7 @@ The following arguments are supported:
 * `vm_id` - (Required) The ID of vm the vNIC attached to. Changing this creates a new vNIC.
 * `vnic_profile_id` - (Required) The ID of the vNIC profile applied to the vNIC. Changing this create a new vNIC.
 * `security_group_ids` - (Optional) The [security groups](security_group.md) of this vNIC. A change applies at once, also to a running VM. The vNIC profile must not have groups: the engine would replace the ones of the vNIC at the next start of the VM. Needs an OVN network and `legacy_network = false`.
-* `ip_address` - (Optional) The address the VM gets by DHCP, any free one of the subnet if not set. A running VM takes a changed address when it renews its lease. The network needs a subnet before the VM is created. Needs an OVN network and `legacy_network = false`.
+* `ip_address` - (Optional) The address the VM gets by DHCP, any free one of the subnet if not set. Can be changed without a new VM, but a running one takes the new address only when it renews its lease (`dhcp-lease-time` of `ovirt-provider-ovn`, a day by default) or restarts. Floating IPs move along, load balancer members with the old address are replaced if they refer to this argument. The network needs a subnet before the VM is created. Needs an OVN network and `legacy_network = false`.
 
 ## Attributes Reference
 

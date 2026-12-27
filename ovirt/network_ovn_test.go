@@ -354,6 +354,12 @@ resource "ovirt_floating_ip" "f" {
 					testAccCheckFloatingIP(t, "eth1"),
 				),
 			},
+			{
+				// the floating IP has to stay with the vNIC that gets another address
+				Config: config(640, external+"snat = false", `ip_address = "10.71.0.20"`, `ip_address = "10.71.0.31"`,
+					floating("vm_id = ovirt_vm.vm.id\n nic_name = \"eth1\"\n description = \"moved\"")),
+				Check: resource.ComposeTestCheckFunc(testAccCheckPortIP(t, "eth1", "10.71.0.31"), testAccCheckFloatingIP(t, "eth1")),
+			},
 			{ResourceName: "ovirt_router.r", ImportState: true, ImportStateVerify: true},
 			{ResourceName: "ovirt_router_interface.i", ImportState: true, ImportStateVerify: true},
 			{ResourceName: "ovirt_floating_ip.f", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"vm_id", "nic_name"}},
