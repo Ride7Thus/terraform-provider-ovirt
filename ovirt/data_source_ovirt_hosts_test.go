@@ -7,6 +7,7 @@
 package ovirt
 
 import (
+	"fmt"
 	"regexp"
 	"testing"
 
@@ -14,17 +15,21 @@ import (
 )
 
 func TestAccOvirtHostsDataSource_nameRegexFilter(t *testing.T) {
+	o := testAccFindObjects(t)
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtHostsDataSourceNameRegexConfig,
+				Config: fmt.Sprintf(`
+data "ovirt_hosts" "name_regex_filtered" {
+  name_regex = %q
+}
+`, "^"+regexp.QuoteMeta(o.hostName)+"$"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_hosts.name_regex_filtered_host"),
-					resource.TestCheckResourceAttr("data.ovirt_hosts.name_regex_filtered_host", "hosts.#", "2"),
-					resource.TestMatchResourceAttr("data.ovirt_hosts.name_regex_filtered_host", "hosts.0.name", regexp.MustCompile("^host*")),
-					resource.TestMatchResourceAttr("data.ovirt_hosts.name_regex_filtered_host", "hosts.1.name", regexp.MustCompile("^host*")),
+					testAccCheckOvirtDataSourceID("data.ovirt_hosts.name_regex_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_hosts.name_regex_filtered", "hosts.#", "1"),
+					resource.TestCheckResourceAttr("data.ovirt_hosts.name_regex_filtered", "hosts.0.name", o.hostName),
 				),
 			},
 		},
@@ -32,35 +37,27 @@ func TestAccOvirtHostsDataSource_nameRegexFilter(t *testing.T) {
 }
 
 func TestAccOvirtHostsDataSource_searchFilter(t *testing.T) {
+	o := testAccFindObjects(t)
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtHostsDataSourceSearchConfig,
+				Config: fmt.Sprintf(`
+data "ovirt_hosts" "search_filtered" {
+  search = {
+    criteria       = "name = %s"
+    max            = 2
+    case_sensitive = false
+  }
+}
+`, o.hostName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_hosts.search_filtered_host"),
-					resource.TestCheckResourceAttr("data.ovirt_hosts.search_filtered_host", "hosts.#", "1"),
-					resource.TestCheckResourceAttr("data.ovirt_hosts.search_filtered_host", "hosts.0.name", "host65"),
+					testAccCheckOvirtDataSourceID("data.ovirt_hosts.search_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_hosts.search_filtered", "hosts.#", "1"),
+					resource.TestCheckResourceAttr("data.ovirt_hosts.search_filtered", "hosts.0.name", o.hostName),
 				),
 			},
 		},
 	})
-
 }
-
-var testAccCheckOvirtHostsDataSourceNameRegexConfig = `
-data "ovirt_hosts" "name_regex_filtered_host" {
-  name_regex = "^host*"
-}
-`
-
-var testAccCheckOvirtHostsDataSourceSearchConfig = `
-data "ovirt_hosts" "search_filtered_host" {
-  search = {
-    criteria       = "name = host65"
-    max            = 1
-    case_sensitive = false
-  }
-}
-`

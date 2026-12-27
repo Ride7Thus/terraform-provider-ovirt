@@ -11,7 +11,8 @@ import (
 
 func TestAccOvirtSnapshot_basic(t *testing.T) {
 	description := "description for snapshot"
-	vmID := "53000b15-82ad-4ed4-9f86-bffb95e3c28b"
+	o := testAccFindObjects(t)
+	name := testAccName("snapshot")
 	saveMemory := true
 
 	var snapshot ovirtsdk4.Snapshot
@@ -22,11 +23,11 @@ func TestAccOvirtSnapshot_basic(t *testing.T) {
 		CheckDestroy:      testAccCheckSnapshotDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccSnapshotBasic(description, vmID, saveMemory),
+				Config: testAccSnapshotBasic(o, name, description, saveMemory),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtSnapshotExists("ovirt_snapshot.snapshot", &snapshot),
 					resource.TestCheckResourceAttr("ovirt_snapshot.snapshot", "description", description),
-					resource.TestCheckResourceAttr("ovirt_snapshot.snapshot", "vm_id", vmID),
+					resource.TestCheckResourceAttrPair("ovirt_snapshot.snapshot", "vm_id", "ovirt_vm.vm", "id"),
 					resource.TestCheckResourceAttr("ovirt_snapshot.snapshot", "save_memory", fmt.Sprintf("%t", saveMemory)),
 					resource.TestCheckResourceAttr("ovirt_snapshot.snapshot", "status", string(ovirtsdk4.SNAPSHOTSTATUS_OK)),
 				),
@@ -105,12 +106,12 @@ func testAccCheckOvirtSnapshotExists(n string, v *ovirtsdk4.Snapshot) resource.T
 	}
 }
 
-func testAccSnapshotBasic(description, vmID string, saveMemory bool) string {
-	return fmt.Sprintf(`
+func testAccSnapshotBasic(o *testAccObjects, name, description string, saveMemory bool) string {
+	return testAccVMFromTemplate(o, name, "") + fmt.Sprintf(`
 resource "ovirt_snapshot" "snapshot" {
   description = "%s"
-  vm_id       = "%s"
+  vm_id       = ovirt_vm.vm.id
   save_memory = %t
 }
-`, description, vmID, saveMemory)
+`, description, saveMemory)
 }

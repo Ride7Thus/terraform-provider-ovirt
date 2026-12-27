@@ -7,6 +7,7 @@
 package ovirt
 
 import (
+	"fmt"
 	"regexp"
 	"testing"
 
@@ -14,17 +15,25 @@ import (
 )
 
 func TestAccOvirtClustersDataSource_nameRegexFilter(t *testing.T) {
+	o := testAccFindObjects(t)
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtClustersDataSourceNameRegexConfig,
+				Config: fmt.Sprintf(`
+data "ovirt_clusters" "name_regex_filtered" {
+  name_regex = %q
+}
+
+output "whole" {
+  value = data.ovirt_clusters.name_regex_filtered
+}
+`, "^"+regexp.QuoteMeta(o.clusterName)+"$"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_clusters.name_regex_filtered_cluster"),
-					resource.TestCheckResourceAttr("data.ovirt_clusters.name_regex_filtered_cluster", "clusters.#", "2"),
-					resource.TestMatchResourceAttr("data.ovirt_clusters.name_regex_filtered_cluster", "clusters.0.name", regexp.MustCompile("^Default*")),
-					resource.TestMatchResourceAttr("data.ovirt_clusters.name_regex_filtered_cluster", "clusters.1.name", regexp.MustCompile("^Default*")),
+					testAccCheckOvirtDataSourceID("data.ovirt_clusters.name_regex_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_clusters.name_regex_filtered", "clusters.#", "1"),
+					resource.TestCheckResourceAttr("data.ovirt_clusters.name_regex_filtered", "clusters.0.name", o.clusterName),
 				),
 			},
 		},
@@ -32,35 +41,27 @@ func TestAccOvirtClustersDataSource_nameRegexFilter(t *testing.T) {
 }
 
 func TestAccOvirtClustersDataSource_searchFilter(t *testing.T) {
+	o := testAccFindObjects(t)
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtClustersDataSourceSearchConfig,
+				Config: fmt.Sprintf(`
+data "ovirt_clusters" "search_filtered" {
+  search = {
+    criteria       = "name = %s"
+    max            = 2
+    case_sensitive = false
+  }
+}
+`, o.clusterName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_clusters.search_filtered_cluster"),
-					resource.TestCheckResourceAttr("data.ovirt_clusters.search_filtered_cluster", "clusters.#", "1"),
-					resource.TestCheckResourceAttr("data.ovirt_clusters.search_filtered_cluster", "clusters.0.name", "Default"),
+					testAccCheckOvirtDataSourceID("data.ovirt_clusters.search_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_clusters.search_filtered", "clusters.#", "1"),
+					resource.TestCheckResourceAttr("data.ovirt_clusters.search_filtered", "clusters.0.name", o.clusterName),
 				),
 			},
 		},
 	})
-
 }
-
-var testAccCheckOvirtClustersDataSourceNameRegexConfig = `
-data "ovirt_clusters" "name_regex_filtered_cluster" {
-  name_regex = "^Default*"
-}
-`
-
-var testAccCheckOvirtClustersDataSourceSearchConfig = `
-data "ovirt_clusters" "search_filtered_cluster" {
-  search = {
-    criteria       = "name = Default"
-    max            = 1
-    case_sensitive = false
-  }
-}
-`

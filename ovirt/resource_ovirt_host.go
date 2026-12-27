@@ -7,6 +7,7 @@
 package ovirt
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"time"
@@ -19,10 +20,10 @@ import (
 
 func resourceOvirtHost() *schema.Resource {
 	return &schema.Resource{
-		Create: resourceOvirtHostCreate,
-		Read:   resourceOvirtHostRead,
-		Update: resourceOvirtHostUpdate,
-		Delete: resourceOvirtHostDelete,
+		CreateWithoutTimeout: withContext(resourceOvirtHostCreate),
+		Read:                 resourceOvirtHostRead,
+		Update:               resourceOvirtHostUpdate,
+		DeleteWithoutTimeout: withContext(resourceOvirtHostDelete),
 
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(10 * time.Minute),
@@ -66,7 +67,7 @@ func resourceOvirtHost() *schema.Resource {
 	}
 }
 
-func resourceOvirtHostCreate(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtHostCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 	hostBuilder := ovirtsdk4.NewHostBuilder().
 		Name(d.Get("name").(string)).
@@ -104,7 +105,7 @@ func resourceOvirtHostCreate(d *schema.ResourceData, meta interface{}) error {
 		Delay:      10 * time.Second,
 		MinTimeout: 3 * time.Second,
 	}
-	_, err = upStateConf.WaitForState()
+	_, err = upStateConf.WaitForStateContext(ctx)
 	if err != nil {
 		log.Printf("[DEBUG] Failed to wait for Host (%s) to become up: %s", d.Id(), err)
 		return fmt.Errorf("Error waiting for Host (%s) to be up: %s", d.Id(), err)
@@ -183,7 +184,7 @@ func resourceOvirtHostUpdate(d *schema.ResourceData, meta interface{}) error {
 	return resourceOvirtHostRead(d, meta)
 }
 
-func resourceOvirtHostDelete(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtHostDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 	hostService := conn.SystemService().HostsService().HostService(d.Id())
 	getResp, err := hostService.Get().Send()
@@ -211,14 +212,14 @@ func resourceOvirtHostDelete(d *schema.ResourceData, meta interface{}) error {
 			Delay:      10 * time.Second,
 			MinTimeout: 3 * time.Second,
 		}
-		_, err = mtStateConf.WaitForState()
+		_, err = mtStateConf.WaitForStateContext(ctx)
 		if err != nil {
 			log.Printf("[DEBUG] Failed to wait for Host (%s) to become maintenance: %s", d.Id(), err)
 			return fmt.Errorf("Error waiting for Host (%s) to be maintenance: %s", d.Id(), err)
 		}
 	}
 
-	return retry.Retry(d.Timeout(schema.TimeoutDelete), func() *retry.RetryError {
+	return retry.RetryContext(ctx, d.Timeout(schema.TimeoutDelete), func() *retry.RetryError {
 		log.Printf("[DEBUG] Now to remove Host (%s)", d.Id())
 		_, err := hostService.Remove().Send()
 		if err != nil {

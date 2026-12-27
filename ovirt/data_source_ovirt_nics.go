@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/id"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
@@ -204,7 +203,7 @@ func nicsDecriptionAttributes(d *schema.ResourceData, nics []*ovirtsdk4.Nic, met
 
 		s = append(s, mapping)
 	}
-	d.SetId(id.UniqueId())
+	d.SetId(dataSourceID(d, "name_regex", "vm_id"))
 	return d.Set("nics", s)
 }
 

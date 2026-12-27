@@ -45,7 +45,7 @@ func TestOpenSourceImage(t *testing.T) {
 		{"raw", raw, 1000, 1024, ovirtsdk4.DISKFORMAT_RAW},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			image, err := openSourceImage(tc.source)
+			image, err := openSourceImage(t.Context(), tc.source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -61,7 +61,7 @@ func TestOpenSourceImage(t *testing.T) {
 	}
 	for name, source := range map[string]string{"404": server.URL + "/missing", "empty": empty, "missing": dir + "/missing"} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := openSourceImage(source); err == nil {
+			if _, err := openSourceImage(t.Context(), source); err == nil {
 				t.Fatal("an error is expected")
 			}
 		})
@@ -96,17 +96,17 @@ func TestUploadToImageio(t *testing.T) {
 		return ovirtsdk4.NewImageTransferBuilder().TransferUrl(host).ProxyUrl(proxy).MustBuild()
 	}
 
-	if u, err := detectUploadURL(client, transfer(server.URL+"/missing", server.URL+"/good")); err != nil || u != server.URL+"/good" {
+	if u, err := detectUploadURL(t.Context(), client, transfer(server.URL+"/missing", server.URL+"/good")); err != nil || u != server.URL+"/good" {
 		t.Fatalf("the proxy is expected, got %q, %v", u, err)
 	}
-	if u, err := detectUploadURL(client, transfer(server.URL+"/missing", server.URL+"/missing")); err == nil {
+	if u, err := detectUploadURL(t.Context(), client, transfer(server.URL+"/missing", server.URL+"/missing")); err == nil {
 		t.Fatalf("an error is expected, got %q", u)
 	}
 	untrusted, err := newTLSConfig(false, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u, err := detectUploadURL(&http.Client{Transport: &http.Transport{TLSClientConfig: untrusted}}, transfer(server.URL+"/good", "")); err == nil {
+	if u, err := detectUploadURL(t.Context(), &http.Client{Transport: &http.Transport{TLSClientConfig: untrusted}}, transfer(server.URL+"/good", "")); err == nil {
 		t.Fatalf("an unknown certificate is accepted for %q", u)
 	}
 
@@ -116,11 +116,11 @@ func TestUploadToImageio(t *testing.T) {
 		t.Fatal(err)
 	}
 	for url, wantErr := range map[string]bool{"/good": false, "/refused": true} {
-		image, err := openSourceImage(path)
+		image, err := openSourceImage(t.Context(), path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := putImage(client, server.URL+url, image); (err != nil) != wantErr {
+		if err := putImage(t.Context(), client, server.URL+url, image); (err != nil) != wantErr {
 			t.Errorf("%s: %v", url, err)
 		}
 		image.Close()

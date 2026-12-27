@@ -8,6 +8,7 @@
 package ovirt
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"math"
@@ -24,10 +25,10 @@ import (
 
 func resourceOvirtTemplate() *schema.Resource {
 	return &schema.Resource{
-		Create: resourceOvirtTemplateCreate,
-		Read:   resourceOvirtTemplateRead,
-		Update: resourceOvirtTemplateUpdate,
-		Delete: resourceOvirtTemplateDelete,
+		CreateWithoutTimeout: withContext(resourceOvirtTemplateCreate),
+		Read:                 resourceOvirtTemplateRead,
+		Update:               resourceOvirtTemplateUpdate,
+		DeleteWithoutTimeout: withContext(resourceOvirtTemplateDelete),
 
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(10 * time.Minute),
@@ -278,7 +279,7 @@ func resourceOvirtTemplate() *schema.Resource {
 	}
 }
 
-func resourceOvirtTemplateCreate(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtTemplateCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
 	//// template with disks attached is conflicted with block_device
@@ -387,7 +388,7 @@ func resourceOvirtTemplateCreate(d *schema.ResourceData, meta interface{}) error
 		return err
 	}
 	if vmResponse.MustVm().MustStatus() != ovirtsdk4.VMSTATUS_DOWN {
-		if err := vmPowerSeqStart(conn, vm.MustId(), vmGaranteeShutdown, d.Timeout(schema.TimeoutCreate)); err != nil {
+		if err := vmPowerSeqStart(ctx, conn, vm.MustId(), vmGaranteeShutdown, d.Timeout(schema.TimeoutCreate)); err != nil {
 			return fmt.Errorf("error to shutdown VM %s for the template: %w", vm.MustId(), err)
 		}
 	}
@@ -419,7 +420,7 @@ func resourceOvirtTemplateCreate(d *schema.ResourceData, meta interface{}) error
 		Delay:      10 * time.Second,
 		MinTimeout: 3 * time.Second,
 	}
-	_, err = downStateConf.WaitForState()
+	_, err = downStateConf.WaitForStateContext(ctx)
 	if err != nil {
 		log.Printf("[DEBUG] Failed to wait for Templte(%s) to become ok: %s", d.Id(), err)
 		return err
@@ -539,7 +540,7 @@ func resourceOvirtTemplateRead(d *schema.ResourceData, meta interface{}) error {
 	return nil
 }
 
-func resourceOvirtTemplateDelete(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtTemplateDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
 	templateService := conn.SystemService().TemplatesService().TemplateService(d.Id())
@@ -567,7 +568,7 @@ func resourceOvirtTemplateDelete(d *schema.ResourceData, meta interface{}) error
 		Delay:      10 * time.Second,
 		MinTimeout: 3 * time.Second,
 	}
-	_, err = downStateConf.WaitForState()
+	_, err = downStateConf.WaitForStateContext(ctx)
 	if err != nil {
 		log.Printf("[DEBUG] Failed to wait for Template (%s) to become down: %s", d.Id(), err)
 		return fmt.Errorf("Error waiting for Template (%s) to be down: %s", d.Id(), err)
@@ -588,7 +589,7 @@ func resourceOvirtTemplateDelete(d *schema.ResourceData, meta interface{}) error
 		}
 	}
 
-	return retry.Retry(
+	return retry.RetryContext(ctx,
 		3*time.Minute, func() *retry.RetryError {
 			log.Printf("[DEBUG] Now to remove Template (%s)", d.Id())
 			_, err = templateService.Remove().Send()

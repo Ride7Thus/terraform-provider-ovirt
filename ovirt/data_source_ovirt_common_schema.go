@@ -7,6 +7,9 @@
 package ovirt
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -27,4 +30,19 @@ func dataSourceSearchSchemaWith(keys ...string) *schema.Schema {
 		Description: "Search parameters: " + strings.Join(keys, ", "),
 		Elem:        &schema.Schema{Type: schema.TypeString},
 	}
+}
+
+// dataSourceID derives the ID of a data source from its arguments, so it is the
+// same as long as the query is.
+func dataSourceID(d *schema.ResourceData, arguments ...string) string {
+	query := make(map[string]interface{}, len(arguments))
+	for _, argument := range arguments {
+		query[argument] = d.Get(argument)
+	}
+	// These are strings, booleans and maps of strings. The keys get sorted.
+	encoded, err := json.Marshal(query)
+	if err != nil {
+		panic(fmt.Sprintf("arguments of a data source: %s", err))
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(encoded))
 }

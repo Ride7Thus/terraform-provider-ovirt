@@ -8,6 +8,7 @@ package ovirt
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -16,6 +17,20 @@ import (
 )
 
 func TestAccOvirtUser_basic(t *testing.T) {
+	name, authz, ok := strings.Cut(testAccSkipUnlessSet(t, envTestUser)[0], "@")
+	if !ok {
+		t.Fatalf("%s must be <name>@<authz>", envTestUser)
+	}
+	// The test removes the user, so it must not be one that is in use.
+	usersResp, err := testAccConnection(t).SystemService().UsersService().List().
+		Search(fmt.Sprintf("usrname = %s@%s", name, authz)).Send()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(usersResp.MustUsers().Slice()) > 0 {
+		t.Fatalf("user %s@%s of %s is in the engine already", name, authz, envTestUser)
+	}
+
 	var user ovirtsdk4.User
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
@@ -24,12 +39,12 @@ func TestAccOvirtUser_basic(t *testing.T) {
 		IDRefreshName:     "ovirt_user.user",
 		Steps: []resource.TestStep{
 			{
-				Config: testAccUserBasic(),
+				Config: testAccUserBasic(name, authz),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtUserExists("ovirt_user.user", &user),
-					resource.TestCheckResourceAttr("ovirt_user.user", "name", "user1"),
+					resource.TestCheckResourceAttr("ovirt_user.user", "name", name),
 					resource.TestCheckResourceAttr("ovirt_user.user", "namespace", "*"),
-					resource.TestCheckResourceAttr("ovirt_user.user", "authz_name", "example.com-authz"),
+					resource.TestCheckResourceAttr("ovirt_user.user", "authz_name", authz),
 				),
 			},
 		},
@@ -87,12 +102,12 @@ func testAccCheckOvirtUserExists(n string, v *ovirtsdk4.User) resource.TestCheck
 	}
 }
 
-func testAccUserBasic() string {
+func testAccUserBasic(name, authz string) string {
 	return fmt.Sprintf(`
 resource "ovirt_user" "user" {
-  name       = "testAccOvirtUserBasic@internal"
+  name       = "%s"
   namespace  = "*"
-  authz_name = "example.com-authz"
+  authz_name = "%s"
 }
-`)
+`, name, authz)
 }

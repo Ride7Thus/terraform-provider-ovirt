@@ -12,31 +12,30 @@ import (
 func TestAccOvirtAffinityGroup_basic(t *testing.T) {
 	var affinityGroup ovirtsdk4.AffinityGroup
 	resourceName := "ovirt_affinity_group.affinity_group"
-	rString := "testAccOvirtAffinityGroupBasic"
-	cString := "Default"
+	o := testAccFindObjects(t)
+	rString := testAccName("ag")
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
-		IDRefreshName:     resourceName,
 		CheckDestroy:      testAccCheckAffinityGroupDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccAffinityGroupBasic(cString, rString),
+				Config: testAccAffinityGroupBasic(o, rString),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckAffinityGroupExists(resourceName, &affinityGroup),
 					testAccCheckAffinityGroupBasicValues(&affinityGroup),
 					resource.TestCheckResourceAttr(resourceName, "name", rString),
 					resource.TestCheckResourceAttr(resourceName, "description", fmt.Sprintf("Desc of affinity group %s", rString)),
-					resource.TestCheckResourceAttr(resourceName, "priority", "3.0"),
+					resource.TestCheckResourceAttr(resourceName, "priority", "3"),
 					resource.TestCheckResourceAttr(resourceName, "host_enforcing", "false"),
 					resource.TestCheckResourceAttr(resourceName, "host_positive", "false"),
 					resource.TestCheckResourceAttr(resourceName, "vm_enforcing", "false"),
 					resource.TestCheckResourceAttr(resourceName, "vm_positive", "true"),
-					resource.TestCheckNoResourceAttr(resourceName, "host_list"),
+					resource.TestCheckResourceAttr(resourceName, "host_list.#", "0"),
 				),
 			},
 			{
-				Config: testAccAffinityGroupBasicUpdate(cString, rString),
+				Config: testAccAffinityGroupBasicUpdate(o, rString),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckAffinityGroupExists(resourceName, &affinityGroup),
 					testAccCheckAffinityGroupBasicUpdateValues(&affinityGroup),
@@ -45,8 +44,16 @@ func TestAccOvirtAffinityGroup_basic(t *testing.T) {
 					resource.TestCheckResourceAttr(resourceName, "host_positive", "true"),
 					resource.TestCheckResourceAttr(resourceName, "vm_enforcing", "false"),
 					resource.TestCheckResourceAttr(resourceName, "vm_positive", "false"),
-					resource.TestCheckNoResourceAttr(resourceName, "vm_list"),
+					resource.TestCheckResourceAttr(resourceName, "vm_list.#", "0"),
 				),
+			},
+			{
+				ResourceName: resourceName,
+				ImportState:  true,
+				ImportStateIdFunc: func(s *terraform.State) (string, error) {
+					return o.clusterID + ":" + s.RootModule().Resources[resourceName].Primary.ID, nil
+				},
+				ImportStateVerify: true,
 			},
 		},
 	})
@@ -142,64 +149,31 @@ func testAccCheckAffinityGroupBasicUpdateValues(group *ovirtsdk4.AffinityGroup) 
 	}
 }
 
-func testAccAffinityGroupClusterDef(cluster string) string {
-	return fmt.Sprintf(`
-data "ovirt_clusters" "c" {
-  search = {
-    criteria       = "name = %s"
-    case_sensitive = false
-  }
-}
-
-data "ovirt_hosts" "h" {
-  search = {
-    criteria       = "cluster = %s"
-    case_sensitive = false
-  }
-}
-
-data "ovirt_vms" "v" {
-  search = {
-    criteria       = "cluster = %s"
-    case_sensitive = false
-  }
-}
-
-locals {
-  hosts         = [for h in data.ovirt_hosts.h.hosts : h.id]
-  vms           = sort([for v in data.ovirt_vms.v.vms : v.id])
-  cluster       = data.ovirt_clusters.c.clusters.0
-  datacenter_id = local.cluster.datacenter_id
-}
-`, cluster, cluster, cluster)
-}
-
-func testAccAffinityGroupBasic(cString string, rString string) string {
-	return testAccAffinityGroupClusterDef(cString) + fmt.Sprintf(`
+func testAccAffinityGroupBasic(o *testAccObjects, name string) string {
+	return o.vmDown("vm1", name+"-1") + o.vmDown("vm2", name+"-2") + fmt.Sprintf(`
 resource "ovirt_affinity_group" "affinity_group" {
-  name = "%s"
-  description = "Desc of affinity group %s"
-  priority = "3.0"
-  cluster_id = local.cluster.id
+  name        = "%[1]s"
+  description = "Desc of affinity group %[1]s"
+  priority    = "3.0"
+  cluster_id  = "%[2]s"
 
   vm_enforcing = false
-  vm_positive = true
-  vm_list = local.vms
-
+  vm_positive  = true
+  vm_list      = sort([ovirt_vm.vm1.id, ovirt_vm.vm2.id])
 }
-`, rString, rString)
+`, name, o.clusterID)
 }
 
-func testAccAffinityGroupBasicUpdate(cString string, rString string) string {
-	return testAccAffinityGroupClusterDef(cString) + fmt.Sprintf(`
+func testAccAffinityGroupBasicUpdate(o *testAccObjects, name string) string {
+	return o.vmDown("vm1", name+"-1") + o.vmDown("vm2", name+"-2") + fmt.Sprintf(`
 resource "ovirt_affinity_group" "affinity_group" {
-  name = "%s"
-  description = "Desc of affinity group %s"
-  cluster_id = local.cluster.id
+  name        = "%[1]s"
+  description = "Desc of affinity group %[1]s"
+  cluster_id  = "%[2]s"
 
   host_enforcing = true
-  host_positive = true
-  host_list = local.hosts
+  host_positive  = true
+  host_list      = ["%[3]s"]
 }
-`, rString, rString)
+`, name, o.clusterID, o.hostID)
 }

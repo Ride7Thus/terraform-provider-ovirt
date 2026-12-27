@@ -16,6 +16,7 @@ import (
 )
 
 func TestAccOvirtDataCenter_basic(t *testing.T) {
+	name := testAccName("dc")
 	var dc ovirtsdk4.DataCenter
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
@@ -24,19 +25,19 @@ func TestAccOvirtDataCenter_basic(t *testing.T) {
 		CheckDestroy:      testAccCheckDataCenterDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccDataCenterBasic,
+				Config: testAccDataCenter(name, "my new dc", false),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtDataCenterExists("ovirt_datacenter.datacenter", &dc),
-					resource.TestCheckResourceAttr("ovirt_datacenter.datacenter", "name", "testAccOvirtDataCenterBasic"),
+					resource.TestCheckResourceAttr("ovirt_datacenter.datacenter", "name", name),
 					resource.TestCheckResourceAttr("ovirt_datacenter.datacenter", "local", "false"),
 					resource.TestCheckResourceAttrSet("ovirt_datacenter.datacenter", "status"),
 				),
 			},
 			{
-				Config: testAccDataCenterBasicUpdate,
+				Config: testAccDataCenter(name+"-update", "my updated new dc", true),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtDataCenterExists("ovirt_datacenter.datacenter", &dc),
-					resource.TestCheckResourceAttr("ovirt_datacenter.datacenter", "name", "testAccOvirtDataCenterBasicUpdate"),
+					resource.TestCheckResourceAttr("ovirt_datacenter.datacenter", "name", name+"-update"),
 					resource.TestCheckResourceAttr("ovirt_datacenter.datacenter", "local", "true"),
 				),
 			},
@@ -93,18 +94,12 @@ func testAccCheckOvirtDataCenterExists(n string, v *ovirtsdk4.DataCenter) resour
 	}
 }
 
-const testAccDataCenterBasic = `
+func testAccDataCenter(name, description string, local bool) string {
+	return fmt.Sprintf(`
 resource "ovirt_datacenter" "datacenter" {
-  name        = "testAccOvirtDataCenterBasic"
-  description = "my new dc"
-  local       = false
+  name        = "%s"
+  description = "%s"
+  local       = %t
 }
-`
-
-const testAccDataCenterBasicUpdate = `
-resource "ovirt_datacenter" "datacenter" {
-  name        = "testAccOvirtDataCenterBasicUpdate"
-  description = "my updated new dc"
-  local       = true
+`, name, description, local)
 }
-`

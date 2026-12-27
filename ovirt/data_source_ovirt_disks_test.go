@@ -7,6 +7,7 @@
 package ovirt
 
 import (
+	"fmt"
 	"regexp"
 	"testing"
 
@@ -14,55 +15,55 @@ import (
 )
 
 func TestAccOvirtDisksDataSource_nameRegexFilter(t *testing.T) {
+	o := testAccFindObjects(t)
+	name := testAccName("disk")
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtDisksDataSourceNameRegexConfig,
+				Config: o.disk("d1", name+"-1", 1) + o.disk("d2", name+"-2", 2) + fmt.Sprintf(`
+data "ovirt_disks" "name_regex_filtered" {
+  name_regex = "^%s-*"
+  depends_on = [ovirt_disk.d1, ovirt_disk.d2]
+}
+`, name),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_disks.name_regex_filtered_disk"),
-					resource.TestCheckResourceAttr("data.ovirt_disks.name_regex_filtered_disk", "disks.#", "2"),
-					resource.TestMatchResourceAttr("data.ovirt_disks.name_regex_filtered_disk", "disks.0.name", regexp.MustCompile("^test_disk*")),
-					resource.TestMatchResourceAttr("data.ovirt_disks.name_regex_filtered_disk", "disks.1.name", regexp.MustCompile("^test_disk*")),
+					testAccCheckOvirtDataSourceID("data.ovirt_disks.name_regex_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_disks.name_regex_filtered", "disks.#", "2"),
+					resource.TestMatchResourceAttr("data.ovirt_disks.name_regex_filtered", "disks.0.name", regexp.MustCompile("^"+name+"-[12]$")),
+					resource.TestMatchResourceAttr("data.ovirt_disks.name_regex_filtered", "disks.1.name", regexp.MustCompile("^"+name+"-[12]$")),
 				),
 			},
 		},
 	})
-
 }
 
 func TestAccOvirtDisksDataSource_searchFilter(t *testing.T) {
+	o := testAccFindObjects(t)
+	name := testAccName("disk")
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtDisksDataSourceSearchConfig,
+				Config: o.disk("d1", name+"-1", 1) + o.disk("d2", name+"-2", 2) + fmt.Sprintf(`
+data "ovirt_disks" "search_filtered" {
+  search = {
+    criteria       = "name = %s-* and provisioned_size > 1073741824"
+    max            = 2
+    case_sensitive = false
+  }
+  depends_on = [ovirt_disk.d1, ovirt_disk.d2]
+}
+`, name),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_disks.search_filtered_disk"),
-					resource.TestCheckResourceAttr("data.ovirt_disks.search_filtered_disk", "disks.#", "1"),
-					resource.TestCheckResourceAttr("data.ovirt_disks.search_filtered_disk", "disks.0.name", "test_disk1"),
-					testCheckResourceAttrNotEqual("data.ovirt_disks.search_filtered_disk", "disks.0.size", true, 1024000000),
+					testAccCheckOvirtDataSourceID("data.ovirt_disks.search_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_disks.search_filtered", "disks.#", "1"),
+					resource.TestCheckResourceAttr("data.ovirt_disks.search_filtered", "disks.0.name", name+"-2"),
+					resource.TestCheckResourceAttr("data.ovirt_disks.search_filtered", "disks.0.size", "2147483648"),
 				),
 			},
 		},
 	})
-
 }
-
-var testAccCheckOvirtDisksDataSourceNameRegexConfig = `
-data "ovirt_disks" "name_regex_filtered_disk" {
-  name_regex = "^test_disk*"
-}
-`
-
-var testAccCheckOvirtDisksDataSourceSearchConfig = `
-data "ovirt_disks" "search_filtered_disk" {
-  search = {
-    criteria       = "name = test_disk1 and provisioned_size > 1024000000"
-    max            = 1
-    case_sensitive = false
-  }
-}
-`

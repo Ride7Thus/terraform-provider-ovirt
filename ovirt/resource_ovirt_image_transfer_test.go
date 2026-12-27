@@ -8,105 +8,43 @@ package ovirt
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
-	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func TestAccOvirtImageTransfer_basic(t *testing.T) {
-	var imageTransfer ovirtsdk4.ImageTransfer
-	alias := "cirros-disk"
-	sourceUrl := "http://download.cirros-cloud.net/0.4.0/cirros-0.4.0-x86_64-disk.img"
-	sdId := "d787bf6b-fae1-4a3e-b773-2ac466599d29"
+	o := testAccFindObjects(t)
+	alias := testAccName("image")
+	source := filepath.Join(t.TempDir(), "image.raw")
+	if err := os.WriteFile(source, make([]byte, 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var disk ovirtsdk4.Disk
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
-		IDRefreshName:     "ovirt_image_transfer.transfer.id",
-		CheckDestroy:      testAccCheckImageTransferDestroy,
+		IDRefreshName:     "ovirt_image_transfer.transfer",
+		CheckDestroy:      testAccCheckDiskDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccImageTransferBasic(alias, sourceUrl, sdId),
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtImageTransferExists("ovirt_image_transfer", &imageTransfer),
-					resource.TestCheckResourceAttr("ovirt_image_transfer.transfer", "alias", alias),
-				),
-			},
-		},
-	})
-}
-
-func testAccCheckImageTransferDestroy(s *terraform.State) error {
-	conn := testAccProvider.Meta().(*ovirtsdk4.Connection)
-	for _, rs := range s.RootModule().Resources {
-		if rs.Type != "ovirt_image_transfer" {
-			continue
-		}
-
-		parts, err := parseResourceID(rs.Primary.ID, 2)
-		if err != nil {
-			return err
-		}
-		vmID, diskID := parts[0], parts[1]
-
-		getResp, err := conn.SystemService().VmsService().
-			VmService(vmID).
-			DiskAttachmentsService().
-			AttachmentService(diskID).
-			Get().
-			Send()
-		if err != nil {
-			if _, ok := err.(*ovirtsdk4.NotFoundError); ok {
-				continue
-			}
-			return err
-		}
-		if _, ok := getResp.Attachment(); ok {
-			return fmt.Errorf("Image transger %s still exist", rs.Primary.ID)
-		}
-	}
-	return nil
-}
-
-func testAccCheckOvirtImageTransferExists(n string, imageTransfer *ovirtsdk4.ImageTransfer) resource.TestCheckFunc {
-	return func(s *terraform.State) error {
-		rs, ok := s.RootModule().Resources[n]
-		if !ok {
-			return fmt.Errorf("Not found: %s", n)
-		}
-		if rs.Primary.ID == "" {
-			return fmt.Errorf("No Image-transfer ID is set")
-		}
-
-		_, err := parseResourceID(rs.Primary.ID, 2)
-		if err != nil {
-			return err
-		}
-		//alias, sourceUrl, sdId := parts[0], parts[1], parts[2]
-
-		conn := testAccProvider.Meta().(*ovirtsdk4.Connection)
-		getResp, err := conn.SystemService().ImageTransfersService().
-			ImageTransferService(imageTransfer.MustId()).
-			Get().
-			Send()
-		if err != nil {
-			return err
-		}
-		if v, ok := getResp.ImageTransfer(); ok {
-			*imageTransfer = *v
-			return nil
-		}
-		return fmt.Errorf("Image Transfer %s not exist", rs.Primary.ID)
-	}
-}
-
-func testAccImageTransferBasic(alias, sourceUrl, sdId string) string {
-	return fmt.Sprintf(`
+				Config: fmt.Sprintf(`
 resource "ovirt_image_transfer" "transfer" {
   alias             = "%s"
   source_url        = "%s"
   storage_domain_id = "%s"
+  sparse            = true
 }
-`, alias, sourceUrl, sdId)
+`, alias, source, o.storageDomainID),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckOvirtDiskExists("ovirt_image_transfer.transfer", &disk),
+					resource.TestCheckResourceAttr("ovirt_image_transfer.transfer", "alias", alias),
+					resource.TestCheckResourceAttrPair("ovirt_image_transfer.transfer", "disk_id", "ovirt_image_transfer.transfer", "id"),
+				),
+			},
+		},
+	})
 }

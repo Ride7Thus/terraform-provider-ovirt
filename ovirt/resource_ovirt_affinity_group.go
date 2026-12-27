@@ -217,10 +217,8 @@ func resourceOvirtAffinityGroupRead(d *schema.ResourceData, meta interface{}) er
 	if priority, ok := affinityGroup.Priority(); ok {
 		d.Set("priority", priority)
 	}
-	d.Set("host_enabled", affinityGroup.MustHostsRule().MustEnabled())
 	d.Set("host_enforcing", affinityGroup.MustHostsRule().MustEnforcing())
 	d.Set("host_positive", affinityGroup.MustHostsRule().MustPositive())
-	d.Set("vm_enabled", affinityGroup.MustVmsRule().MustEnabled())
 	d.Set("vm_enforcing", affinityGroup.MustVmsRule().MustEnforcing())
 	d.Set("vm_positive", affinityGroup.MustVmsRule().MustPositive())
 

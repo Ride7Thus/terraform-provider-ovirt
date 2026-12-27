@@ -7,6 +7,7 @@
 package ovirt
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"time"
@@ -18,10 +19,10 @@ import (
 
 func resourceOvirtDiskAttachment() *schema.Resource {
 	return &schema.Resource{
-		Create: resourceOvirtDiskAttachmentCreate,
-		Read:   resourceOvirtDiskAttachmentRead,
-		Update: resourceOvirtDiskAttachmentUpdate,
-		Delete: resourceOvirtDiskAttachmentDelete,
+		Create:               resourceOvirtDiskAttachmentCreate,
+		Read:                 resourceOvirtDiskAttachmentRead,
+		Update:               resourceOvirtDiskAttachmentUpdate,
+		DeleteWithoutTimeout: withContext(resourceOvirtDiskAttachmentDelete),
 		Importer: &schema.ResourceImporter{
 			State: schema.ImportStatePassthrough,
 		},
@@ -215,7 +216,7 @@ func resourceOvirtDiskAttachmentRead(d *schema.ResourceData, meta interface{}) e
 	return nil
 }
 
-func resourceOvirtDiskAttachmentDelete(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtDiskAttachmentDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
 	parts, err := parseResourceID(d.Id(), 2)
@@ -262,7 +263,7 @@ func resourceOvirtDiskAttachmentDelete(d *schema.ResourceData, meta interface{})
 			MinTimeout: 3 * time.Second,
 		}
 
-		_, err = inactiveStateConf.WaitForState()
+		_, err = inactiveStateConf.WaitForStateContext(ctx)
 		if err != nil {
 			log.Printf("[DEBUG] Failed to wait for DiskAttachment (%s) to become inactive: %s", d.Id(), err)
 			return err

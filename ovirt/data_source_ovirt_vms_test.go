@@ -7,22 +7,30 @@
 package ovirt
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
 
 func TestAccOvirtVMsDataSource_nameRegexFilter(t *testing.T) {
+	o := testAccFindObjects(t)
+	name := testAccName("vms")
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtVMsDataSourceNameRegexConfig,
+				Config: o.vmDown("vm", name) + fmt.Sprintf(`
+data "ovirt_vms" "name_regex_filtered" {
+  name_regex = "^%s*"
+  depends_on = [ovirt_vm.vm]
+}
+`, name),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_vms.name_regex_filtered_vm"),
-					resource.TestCheckResourceAttr("data.ovirt_vms.name_regex_filtered_vm", "vms.#", "1"),
-					resource.TestCheckResourceAttr("data.ovirt_vms.name_regex_filtered_vm", "vms.0.name", "HostedEngine"),
+					testAccCheckOvirtDataSourceID("data.ovirt_vms.name_regex_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_vms.name_regex_filtered", "vms.#", "1"),
+					resource.TestCheckResourceAttr("data.ovirt_vms.name_regex_filtered", "vms.0.name", name),
 				),
 			},
 		},
@@ -30,39 +38,32 @@ func TestAccOvirtVMsDataSource_nameRegexFilter(t *testing.T) {
 }
 
 func TestAccOvirtVMsDataSource_searchFilter(t *testing.T) {
+	o := testAccFindObjects(t)
+	name := testAccName("vms")
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtVMsDataSourceSearchConfig,
+				Config: o.vmDown("vm", name) + fmt.Sprintf(`
+data "ovirt_vms" "search_filtered" {
+  search = {
+    criteria       = "name = %s and status = down"
+    max            = 2
+    case_sensitive = false
+  }
+  depends_on = [ovirt_vm.vm]
+}
+`, name),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_vms.search_filtered_vm"),
-					resource.TestCheckResourceAttr("data.ovirt_vms.search_filtered_vm", "vms.#", "1"),
-					resource.TestCheckResourceAttr("data.ovirt_vms.search_filtered_vm", "vms.0.name", "HostedEngine"),
-					resource.TestCheckResourceAttr("data.ovirt_vms.search_filtered_vm", "vms.0.reported_devices.#", "1"),
-					resource.TestCheckResourceAttr("data.ovirt_vms.search_filtered_vm", "vms.0.reported_devices.0.name", "eth0"),
-					resource.TestCheckResourceAttr("data.ovirt_vms.search_filtered_vm", "vms.0.reported_devices.0.ips.#", "3"),
-					resource.TestCheckResourceAttr("data.ovirt_vms.search_filtered_vm", "vms.0.reported_devices.0.ips.0.address", "10.1.111.64"),
-					resource.TestCheckResourceAttr("data.ovirt_vms.search_filtered_vm", "vms.0.reported_devices.0.ips.0.version", "v4"),
+					testAccCheckOvirtDataSourceID("data.ovirt_vms.search_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_vms.search_filtered", "vms.#", "1"),
+					resource.TestCheckResourceAttr("data.ovirt_vms.search_filtered", "vms.0.name", name),
+					resource.TestCheckResourceAttr("data.ovirt_vms.search_filtered", "vms.0.status", "down"),
+					resource.TestCheckResourceAttr("data.ovirt_vms.search_filtered", "vms.0.cluster_id", o.clusterID),
+					resource.TestCheckResourceAttr("data.ovirt_vms.search_filtered", "vms.0.memory", "256"),
 				),
 			},
 		},
 	})
 }
-
-var testAccCheckOvirtVMsDataSourceNameRegexConfig = `
-data "ovirt_vms" "name_regex_filtered_vm" {
-  name_regex = "\\w*ostedEn*"
-}
-`
-
-var testAccCheckOvirtVMsDataSourceSearchConfig = `
-data "ovirt_vms" "search_filtered_vm" {
-  search = {
-    criteria       = "name = HostedEngine and status = up"
-    max            = 2
-    case_sensitive = false
-  }
-}
-`

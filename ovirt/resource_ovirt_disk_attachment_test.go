@@ -17,8 +17,8 @@ import (
 
 func TestAccOvirtDiskAttachment_basic(t *testing.T) {
 	var diskAttachment ovirtsdk4.DiskAttachment
-	vmID := "437d0f69-d1eb-441f-bf6b-0e97797fe11e"
-	diskID := "230349f6-59a9-47e9-bc90-7c1221645b07"
+	o := testAccFindObjects(t)
+	name := testAccName("attachment")
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
@@ -26,17 +26,17 @@ func TestAccOvirtDiskAttachment_basic(t *testing.T) {
 		CheckDestroy:      testAccCheckDiskAttachmentDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccDiskAttachmentBasic(vmID, diskID),
+				Config: testAccDiskAttachment(o, name, true),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtDiskAttachmentExists("ovirt_disk_attachment.attachment", &diskAttachment),
 					resource.TestCheckResourceAttr("ovirt_disk_attachment.attachment", "interface", "virtio"),
-					resource.TestCheckResourceAttr("ovirt_disk_attachment.attachment", "bootable", "true"),
+					resource.TestCheckResourceAttr("ovirt_disk_attachment.attachment", "bootable", "false"),
 					resource.TestCheckResourceAttr("ovirt_disk_attachment.attachment", "read_only", "true"),
 					resource.TestCheckResourceAttr("ovirt_disk_attachment.attachment", "active", "true"),
 				),
 			},
 			{
-				Config: testAccDiskAttachmentBasicUpdate(vmID, diskID),
+				Config: testAccDiskAttachment(o, name, false),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtDiskAttachmentExists("ovirt_disk_attachment.attachment", &diskAttachment),
 					resource.TestCheckResourceAttr("ovirt_disk_attachment.attachment", "interface", "virtio"),
@@ -114,28 +114,16 @@ func testAccCheckOvirtDiskAttachmentExists(n string, diskAttachment *ovirtsdk4.D
 	}
 }
 
-func testAccDiskAttachmentBasic(vmID, diskID string) string {
-	return fmt.Sprintf(`
+// The VM has a bootable disk, the engine does not take another one.
+func testAccDiskAttachment(o *testAccObjects, name string, active bool) string {
+	return o.vmDown("vm", name) + o.disk("disk", name, 1) + fmt.Sprintf(`
 resource "ovirt_disk_attachment" "attachment" {
-  vm_id     = "%s"
-  disk_id   = "%s"
-  bootable  = true
-  interface = "virtio"
-  active    = true
-  read_only = true
-}  
-`, vmID, diskID)
-}
-
-func testAccDiskAttachmentBasicUpdate(vmID, diskID string) string {
-	return fmt.Sprintf(`
-resource "ovirt_disk_attachment" "attachment" {
-  vm_id     = "%s"
-  disk_id   = "%s"
+  vm_id     = ovirt_vm.vm.id
+  disk_id   = ovirt_disk.disk.id
   bootable  = false
   interface = "virtio"
-  active    = false
+  active    = %t
   read_only = true
-}  
-`, vmID, diskID)
+}
+`, active)
 }

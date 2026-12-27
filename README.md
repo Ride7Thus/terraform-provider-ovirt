@@ -44,8 +44,22 @@ $ make mirror     # provider for PLATFORMS="linux_amd64 linux_arm64 darwin_arm64
 `vendor/` is committed, so a build needs no access to the fork of the SDK. To update dependencies, edit `go.mod` and run
 `GH_TOKEN=$(gh auth token) make vendor`.
 
-`make testacc` runs the acceptance tests against the engine of `OVIRT_URL`. They create and remove objects, and many of
-them expect objects of a particular test environment.
+`make testacc` runs the acceptance tests against a real engine, in the image of Terraform or, with `CLI=tofu`, OpenTofu. They
+create objects named `tfacc-*` and remove them. The objects they only use are given by ID:
+
+```sh
+$ export OVIRT_URL=https://ovirt/ovirt-engine/api OVIRT_USERNAME=admin@internal OVIRT_PASSWORD=... OVIRT_CAFILE=ca.pem
+$ export OVIRT_TEST_CLUSTER_ID=...          # a cluster with a host that is up
+$ export OVIRT_TEST_STORAGE_DOMAIN_ID=...   # an active data domain in the data center of the cluster
+$ export OVIRT_TEST_TEMPLATE_ID=...         # a template with a bootable disk and a guest that reacts to ACPI
+$ export OVIRT_TEST_VNIC_PROFILE_ID=...     # a vNIC profile of a network of the cluster
+$ make testacc                              # all of them
+$ make testacc CLI=tofu RUN='^TestAccOvirtTag'
+```
+
+Three tests are skipped unless there is something for them to add to the engine: `OVIRT_TEST_NFS` (`<address>:/<path>` of an
+empty export), `OVIRT_TEST_HOST_ADDRESS` with `OVIRT_TEST_HOST_PASSWORD`, `OVIRT_TEST_USER` (`<name>@<authz>` of a directory user
+that is not in the engine).
 
 Installing
 ----------

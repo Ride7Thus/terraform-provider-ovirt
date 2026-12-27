@@ -19,7 +19,11 @@ func TestAccOvirtUsersDataSource_nameRegexFilter(t *testing.T) {
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtUsersDataSourceNameRegexConfig,
+				Config: `
+data "ovirt_users" "name_regex_filtered_user" {
+  name_regex = "^admin*"
+}
+`,
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtDataSourceID("data.ovirt_users.name_regex_filtered_user"),
 					resource.TestCheckResourceAttr("data.ovirt_users.name_regex_filtered_user", "users.#", "1"),
@@ -36,7 +40,14 @@ func TestAccOvirtUsersDataSource_searchFilter(t *testing.T) {
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtUsersDataSourceSearchConfig,
+				Config: `
+data "ovirt_users" "search_filtered_user" {
+  search = {
+    max      = 1
+    criteria = "name = admin"
+  }
+}
+`,
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtDataSourceID("data.ovirt_users.search_filtered_user"),
 					resource.TestCheckResourceAttr("data.ovirt_users.search_filtered_user", "users.#", "1"),
@@ -46,18 +57,3 @@ func TestAccOvirtUsersDataSource_searchFilter(t *testing.T) {
 		},
 	})
 }
-
-var testAccCheckOvirtUsersDataSourceNameRegexConfig = `
-data "ovirt_users" "name_regex_filtered_user" {
-  name_regex = "^admin*"
-}
-`
-
-var testAccCheckOvirtUsersDataSourceSearchConfig = `
-data "ovirt_users" "search_filtered_user" {
-  search {
-    max      = 1
-    criteria = "name = admin"
-  }
-}
-`

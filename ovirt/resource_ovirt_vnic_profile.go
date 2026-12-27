@@ -7,6 +7,7 @@
 package ovirt
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -17,10 +18,10 @@ import (
 
 func resourceOvirtVnicProfile() *schema.Resource {
 	return &schema.Resource{
-		Create: resourceOvirtVnicProfileCreate,
-		Read:   resourceOvirtVnicProfileRead,
-		Update: resourceOvirtVnicProfileUpdate,
-		Delete: resourceOvirtVnicProfileDelete,
+		Create:               resourceOvirtVnicProfileCreate,
+		Read:                 resourceOvirtVnicProfileRead,
+		Update:               resourceOvirtVnicProfileUpdate,
+		DeleteWithoutTimeout: withContext(resourceOvirtVnicProfileDelete),
 		Importer: &schema.ResourceImporter{
 			State: schema.ImportStatePassthrough,
 		},
@@ -130,10 +131,10 @@ func resourceOvirtVnicProfileUpdate(d *schema.ResourceData, meta interface{}) er
 	return resourceOvirtVnicProfileRead(d, meta)
 }
 
-func resourceOvirtVnicProfileDelete(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtVnicProfileDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
-	err := retry.Retry(1*time.Minute, func() *retry.RetryError {
+	err := retry.RetryContext(ctx, 1*time.Minute, func() *retry.RetryError {
 		_, e := conn.SystemService().VnicProfilesService().
 			ProfileService(d.Id()).
 			Remove().

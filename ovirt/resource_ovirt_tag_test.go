@@ -8,7 +8,7 @@ package ovirt
 
 import (
 	"fmt"
-	"reflect"
+	"slices"
 	"sort"
 	"testing"
 
@@ -19,6 +19,8 @@ import (
 )
 
 func TestAccOvirtTag_basic(t *testing.T) {
+	o := testAccFindObjects(t)
+	name := testAccName("tag")
 	var tag ovirtsdk4.Tag
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
@@ -27,38 +29,33 @@ func TestAccOvirtTag_basic(t *testing.T) {
 		CheckDestroy:      testAccCheckTagDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccTagBasic,
+				Config: testAccTag(o, name, name, "my new tag", "ovirt_vm.vm1.id, ovirt_vm.vm2.id, ovirt_vm.vm3.id", o.hostID),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtTagExists("ovirt_tag.tag", &tag),
-					resource.TestCheckResourceAttr("ovirt_tag.tag", "name", "testAccOvirtTagBasic"),
+					resource.TestCheckResourceAttr("ovirt_tag.tag", "name", name),
 					resource.TestCheckResourceAttr("ovirt_tag.tag", "description", "my new tag"),
 					resource.TestCheckResourceAttr("ovirt_tag.tag", "vm_ids.#", "3"),
 					testAccCheckOvirtTagAttachedEntities(&tag, "vm_ids", []string{
-						"9c993532-9f70-4c56-88a2-b40d6b48283a",
-						"900bc22d-c776-4c87-93a6-41bb36eb4d8b",
-						"dcb76ed3-f7e6-4c53-a0be-87bde821e431",
+						"ovirt_vm.vm1", "ovirt_vm.vm2", "ovirt_vm.vm3",
 					}),
 					resource.TestCheckResourceAttr("ovirt_tag.tag", "host_ids.#", "1"),
 					testAccCheckOvirtTagAttachedEntities(&tag, "host_ids", []string{
-						"fa0e3d1b-f3a7-49d7-8e72-045e562f81a6",
+						o.hostID,
 					}),
 				),
 			},
 			{
-				Config: testAccTagBasicUpdate,
+				Config: testAccTag(o, name, name+"-update", "my updated new tag", "ovirt_vm.vm1.id, ovirt_vm.vm4.id", ""),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtTagExists("ovirt_tag.tag", &tag),
-					resource.TestCheckResourceAttr("ovirt_tag.tag", "name", "testAccOvirtTagBasicUpdate"),
+					resource.TestCheckResourceAttr("ovirt_tag.tag", "name", name+"-update"),
 					resource.TestCheckResourceAttr("ovirt_tag.tag", "description", "my updated new tag"),
 					resource.TestCheckResourceAttr("ovirt_tag.tag", "vm_ids.#", "2"),
 					testAccCheckOvirtTagAttachedEntities(&tag, "vm_ids", []string{
-						"9c993532-9f70-4c56-88a2-b40d6b48283a",
-						"423ebce9-30e8-8894-8216-a6f0ab803c4c",
+						"ovirt_vm.vm1", "ovirt_vm.vm4",
 					}),
-					resource.TestCheckResourceAttr("ovirt_tag.tag", "host_ids.#", "1"),
-					testAccCheckOvirtTagAttachedEntities(&tag, "host_ids", []string{
-						"269d7afe-6e70-4712-b179-0cd8821d7d30",
-					}),
+					resource.TestCheckResourceAttr("ovirt_tag.tag", "host_ids.#", "0"),
+					testAccCheckOvirtTagAttachedEntities(&tag, "host_ids", nil),
 				),
 			},
 		},
@@ -114,6 +111,7 @@ func testAccCheckOvirtTagExists(n string, v *ovirtsdk4.Tag) resource.TestCheckFu
 	}
 }
 
+// testAccCheckOvirtTagAttachedEntities expects IDs or addresses of resources.
 func testAccCheckOvirtTagAttachedEntities(v *ovirtsdk4.Tag, field string, expected []string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		systemService := testAccProvider.Meta().(*ovirtsdk4.Connection).SystemService()
@@ -130,47 +128,35 @@ func testAccCheckOvirtTagAttachedEntities(v *ovirtsdk4.Tag, field string, expect
 		if err != nil {
 			return err
 		}
-		// Compare after sorted
+		want := make([]string, 0, len(expected))
+		for _, e := range expected {
+			if rs, ok := s.RootModule().Resources[e]; ok {
+				e = rs.Primary.ID
+			}
+			want = append(want, e)
+		}
 		sort.Strings(ids)
-		sort.Strings(expected)
-		if !reflect.DeepEqual(ids, expected) {
-			return fmt.Errorf("Attribute '%s' expected %#v, got %#v", field, expected, ids)
+		sort.Strings(want)
+		if !slices.Equal(ids, want) {
+			return fmt.Errorf("Attribute '%s' expected %#v, got %#v", field, want, ids)
 		}
 		return nil
 	}
 }
 
-const testAccTagBasic = `
+func testAccTag(o *testAccObjects, vmName, name, description, vms, hostID string) string {
+	hosts := ""
+	if hostID != "" {
+		hosts = fmt.Sprintf("host_ids = [%q]", hostID)
+	}
+	return o.vmDown("vm1", vmName+"-1") + o.vmDown("vm2", vmName+"-2") +
+		o.vmDown("vm3", vmName+"-3") + o.vmDown("vm4", vmName+"-4") + fmt.Sprintf(`
 resource "ovirt_tag" "tag" {
-  name        = "testAccOvirtTagBasic"
-  parent_id   = "00000000-0000-0000-0000-000000000000"
-  description = "my new tag"
-	
-  vm_ids = [
-    "9c993532-9f70-4c56-88a2-b40d6b48283a",
-    "900bc22d-c776-4c87-93a6-41bb36eb4d8b",
-    "dcb76ed3-f7e6-4c53-a0be-87bde821e431",
-  ]
-
-  host_ids = [
-    "fa0e3d1b-f3a7-49d7-8e72-045e562f81a6",
-  ]
+  name        = "%s"
+  parent_id   = "%s"
+  description = "%s"
+  vm_ids      = [%s]
+  %s
 }
-`
-
-const testAccTagBasicUpdate = `
-resource "ovirt_tag" "tag" {
-  name        = "testAccOvirtTagBasicUpdate"
-  parent_id   = "00000000-0000-0000-0000-000000000000"
-  description = "my updated new tag"
-
-  vm_ids = [
-    "9c993532-9f70-4c56-88a2-b40d6b48283a",
-    "423ebce9-30e8-8894-8216-a6f0ab803c4c",
-  ]
-
-  host_ids = [
-    "269d7afe-6e70-4712-b179-0cd8821d7d30",
-  ]
+`, name, rootTagID, description, vms, hosts)
 }
-`

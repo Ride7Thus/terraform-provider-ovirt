@@ -16,6 +16,8 @@ import (
 )
 
 func TestAccOvirtVnic_basic(t *testing.T) {
+	o := testAccFindObjects(t)
+	name := testAccName("vnic")
 	var nic ovirtsdk4.Nic
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
@@ -24,21 +26,21 @@ func TestAccOvirtVnic_basic(t *testing.T) {
 		IDRefreshName:     "ovirt_vnic.nic",
 		Steps: []resource.TestStep{
 			{
-				Config: testAccVnicBasic,
+				Config: testAccVnic(o, name, "vm1", "eth0"),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtVnicExists("ovirt_vnic.nic", &nic),
-					resource.TestCheckResourceAttr("ovirt_vnic.nic", "name", "testAccOvirtVnicBasic"),
-					resource.TestCheckResourceAttr("ovirt_vnic.nic", "vm_id", "1a4bc4d8-fec7-4fe4-b01a-7d1185854c39"),
-					resource.TestCheckResourceAttr("ovirt_vnic.nic", "vnic_profile_id", "0000000a-000a-000a-000a-000000000398"),
+					resource.TestCheckResourceAttr("ovirt_vnic.nic", "name", "eth0"),
+					resource.TestCheckResourceAttrPair("ovirt_vnic.nic", "vm_id", "ovirt_vm.vm1", "id"),
+					resource.TestCheckResourceAttr("ovirt_vnic.nic", "vnic_profile_id", o.vnicProfileID),
 				),
 			},
 			{
-				Config: testAccVnicBasicUpdate,
+				Config: testAccVnic(o, name, "vm2", "eth1"),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtVnicExists("ovirt_vnic.nic", &nic),
-					resource.TestCheckResourceAttr("ovirt_vnic.nic", "name", "testAccOvirtVnicBasicUpdate"),
-					resource.TestCheckResourceAttr("ovirt_vnic.nic", "vm_id", "77f7e0d9-6105-492f-92e8-06b989211e46"),
-					resource.TestCheckResourceAttr("ovirt_vnic.nic", "vnic_profile_id", "0000000a-000a-000a-000a-000000000398"),
+					resource.TestCheckResourceAttr("ovirt_vnic.nic", "name", "eth1"),
+					resource.TestCheckResourceAttrPair("ovirt_vnic.nic", "vm_id", "ovirt_vm.vm2", "id"),
+					resource.TestCheckResourceAttr("ovirt_vnic.nic", "vnic_profile_id", o.vnicProfileID),
 				),
 			},
 		},
@@ -111,18 +113,12 @@ func testAccCheckOvirtVnicExists(n string, v *ovirtsdk4.Nic) resource.TestCheckF
 	}
 }
 
-const testAccVnicBasic = `
+func testAccVnic(o *testAccObjects, vmName, vm, name string) string {
+	return o.vmDown("vm1", vmName+"-1") + o.vmDown("vm2", vmName+"-2") + fmt.Sprintf(`
 resource "ovirt_vnic" "nic" {
-  name            = "testAccOvirtVnicBasic"
-  vm_id           = "1a4bc4d8-fec7-4fe4-b01a-7d1185854c39"
-  vnic_profile_id = "0000000a-000a-000a-000a-000000000398"
+  name            = "%s"
+  vm_id           = ovirt_vm.%s.id
+  vnic_profile_id = "%s"
 }
-`
-
-const testAccVnicBasicUpdate = `
-resource "ovirt_vnic" "nic" {
-  name            = "testAccOvirtVnicBasicUpdate"
-  vm_id           = "77f7e0d9-6105-492f-92e8-06b989211e46"
-  vnic_profile_id = "0000000a-000a-000a-000a-000000000398"
+`, name, vm, o.vnicProfileID)
 }
-`

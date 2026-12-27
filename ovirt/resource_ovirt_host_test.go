@@ -17,8 +17,10 @@ import (
 
 func TestAccOvirtHost_basic(t *testing.T) {
 	var host ovirtsdk4.Host
-	clusterID, updateClusterID := "ffeb3172-342e-11e9-8787-0cc47a7c8ea6", "ffeb3172-342e-11e9-8787-0cc47a7c8ea6"
-	address, updateAddress := "10.10.0.171", "10.10.0.171"
+	values := testAccSkipUnlessSet(t, envTestHostAddress, envTestHostPassword)
+	address, password := values[0], values[1]
+	o := testAccFindObjects(t)
+	name := testAccName("host")
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
@@ -26,20 +28,20 @@ func TestAccOvirtHost_basic(t *testing.T) {
 		CheckDestroy:      testAccCheckHostDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccHostBasic(address, clusterID),
+				Config: testAccHost(name, "my new host", address, password, o.clusterID),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtHostExists("ovirt_host.host", &host),
-					resource.TestCheckResourceAttr("ovirt_host.host", "name", "jnode1"),
+					resource.TestCheckResourceAttr("ovirt_host.host", "name", name),
 					resource.TestCheckResourceAttr("ovirt_host.host", "address", address),
 					resource.TestCheckResourceAttr("ovirt_host.host", "description", "my new host"),
 				),
 			},
 			{
-				Config: testAccHostBasicUpdate(updateAddress, updateClusterID),
+				Config: testAccHost(name, "my updated new host", address, password, o.clusterID),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtHostExists("ovirt_host.host", &host),
-					resource.TestCheckResourceAttr("ovirt_host.host", "name", "jnode1"),
-					resource.TestCheckResourceAttr("ovirt_host.host", "address", updateAddress),
+					resource.TestCheckResourceAttr("ovirt_host.host", "name", name),
+					resource.TestCheckResourceAttr("ovirt_host.host", "address", address),
 					resource.TestCheckResourceAttr("ovirt_host.host", "description", "my updated new host"),
 				),
 			},
@@ -96,26 +98,14 @@ func testAccCheckOvirtHostExists(n string, v *ovirtsdk4.Host) resource.TestCheck
 	}
 }
 
-func testAccHostBasic(address, clusterID string) string {
+func testAccHost(name, description, address, password, clusterID string) string {
 	return fmt.Sprintf(`
 resource "ovirt_host" "host" {
-  name          = "jnode1"
-  description   = "my new host"
+  name          = "%s"
+  description   = "%s"
   address       = "%s"
-  root_password = "secret"
+  root_password = %q
   cluster_id    = "%s"
 }
-`, address, clusterID)
-}
-
-func testAccHostBasicUpdate(address, clusterID string) string {
-	return fmt.Sprintf(`
-resource "ovirt_host" "host" {
-  name          = "jnode1"
-  description   = "my updated new host"
-  address       = "%s"
-  root_password = "secret"
-  cluster_id    = "%s"
-}
-`, address, clusterID)
+`, name, description, address, password, clusterID)
 }

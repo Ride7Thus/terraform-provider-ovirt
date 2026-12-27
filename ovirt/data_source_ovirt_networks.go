@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"strconv"
 
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/id"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
@@ -151,6 +150,6 @@ func networksDecriptionAttributes(d *schema.ResourceData, network []*ovirtsdk4.N
 		}
 		s = append(s, mapping)
 	}
-	d.SetId(id.UniqueId())
+	d.SetId(dataSourceID(d, "search", "name_regex"))
 	return d.Set("networks", s)
 }
