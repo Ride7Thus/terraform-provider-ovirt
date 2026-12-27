@@ -369,8 +369,8 @@ const (
 	nicOwner = "oVirt"
 	// interfaceOwner is the owner of the port of a router in a subnet.
 	interfaceOwner = "network:router_interface"
-	// defaultGroup is a name every API call takes instead of the ID.
-	defaultGroup = "default"
+	// defaultGroup is the default group for ports, they do not take its ID.
+	defaultGroup = "Default"
 )
 
 type wirePort struct {
@@ -456,7 +456,11 @@ func (o *openStack) CreatePort(ctx context.Context, port Port) (*Port, error) {
 		"admin_state_up": true,
 	}
 	if len(port.SecurityGroupIDs) > 0 {
-		b["security_groups"] = port.SecurityGroupIDs
+		groups, err := o.portGroups(ctx, port.SecurityGroupIDs)
+		if err != nil {
+			return nil, err
+		}
+		b["security_groups"] = groups
 	}
 	if port.IP != "" {
 		b["fixed_ips"] = []wireIP{{IP: port.IP}}
@@ -465,10 +469,32 @@ func (o *openStack) CreatePort(ctx context.Context, port Port) (*Port, error) {
 }
 
 func (o *openStack) SetPortSecurityGroups(ctx context.Context, id string, groupIDs []string) (*Port, error) {
-	if len(groupIDs) == 0 {
-		groupIDs = []string{defaultGroup}
+	groupIDs, err := o.portGroups(ctx, groupIDs)
+	if err != nil {
+		return nil, err
 	}
 	return o.extractPort(ctx, ports.Update(ctx, o.network, id, update{body{"security_groups": groupIDs}}))
+}
+
+// portGroups is the opposite of port: the default group gets its name, also for no groups.
+func (o *openStack) portGroups(ctx context.Context, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return []string{defaultGroup}, nil
+	}
+	group, err := o.SecurityGroup(ctx, defaultGroup)
+	if errors.Is(err, ErrNotFound) {
+		return ids, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	ids = slices.Clone(ids)
+	for i, id := range ids {
+		if id == group.ID {
+			ids[i] = defaultGroup
+		}
+	}
+	return ids, nil
 }
 
 // SetPortIP takes the floating IPs away from the port for the change. ovirt-provider-ovn

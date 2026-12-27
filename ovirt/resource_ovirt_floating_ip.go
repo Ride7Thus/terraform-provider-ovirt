@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/customdiff"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
@@ -22,12 +23,14 @@ func resourceOvirtFloatingIP(c *providerContext) *schema.Resource {
 		Importer: &schema.ResourceImporter{
 			StateContext: schema.ImportStatePassthroughContext,
 		},
-		CustomizeDiff: c.requireExtendedNetwork("ovirt_floating_ip"),
+		CustomizeDiff: customdiff.All(
+			c.requireExtendedNetwork("ovirt_floating_ip"),
+			ifOtherNetwork("network_id", func(d *schema.ResourceDiff) error { return d.ForceNew("network_id") }),
+		),
 		Schema: map[string]*schema.Schema{
 			"network_id": {
 				Type:        schema.TypeString,
 				Required:    true,
-				ForceNew:    true,
 				Description: "ID of the external ovirt_network, the one of external_network_id of the router",
 			},
 			"ip_address": {

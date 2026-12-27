@@ -360,9 +360,10 @@ resource "ovirt_floating_ip" "f" {
 					floating("vm_id = ovirt_vm.vm.id\n nic_name = \"eth1\"\n description = \"moved\"")),
 				Check: resource.ComposeTestCheckFunc(testAccCheckPortIP(t, "eth1", "10.71.0.31"), testAccCheckFloatingIP(t, "eth1")),
 			},
-			{ResourceName: "ovirt_router.r", ImportState: true, ImportStateVerify: true},
+			// the synchronization can have made a copy of the network in another data center
+			{ResourceName: "ovirt_router.r", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"external_network_id"}},
 			{ResourceName: "ovirt_router_interface.i", ImportState: true, ImportStateVerify: true},
-			{ResourceName: "ovirt_floating_ip.f", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"vm_id", "nic_name"}},
+			{ResourceName: "ovirt_floating_ip.f", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"vm_id", "nic_name", "network_id"}},
 			{
 				Config: config(640, external, "", "", floating("")),
 				Check:  testAccCheckFloatingIP(t, ""),
@@ -471,6 +472,13 @@ resource "ovirt_load_balancer_member" "m" {
   port        = 8080
   enabled     = %[4]t
 }
+
+resource "ovirt_load_balancer_member" "one" {
+  listener_id = ovirt_load_balancer_listener.http.id
+  ip_address  = "10.71.0.90"
+  port        = 8080
+  subnet_id   = ovirt_subnet.s.id
+}
 `, name, suffix, check, enabled, members, address)
 	}
 	const listener, member = "ovirt_load_balancer_listener.http", "ovirt_load_balancer_member.m.0"
@@ -498,8 +506,8 @@ resource "ovirt_load_balancer_member" "m" {
 			},
 			{ResourceName: "ovirt_load_balancer.b", ImportState: true, ImportStateVerify: true},
 			{ResourceName: listener, ImportState: true, ImportStateVerify: true},
-			{ResourceName: member, ImportState: true, ImportStateVerify: true, ImportStateIdFunc: func(s *terraform.State) (string, error) {
-				m := s.RootModule().Resources[member].Primary
+			{ResourceName: "ovirt_load_balancer_member.one", ImportState: true, ImportStateVerify: true, ImportStateIdFunc: func(s *terraform.State) (string, error) {
+				m := s.RootModule().Resources["ovirt_load_balancer_member.one"].Primary
 				return m.Attributes["listener_id"] + ":" + m.ID, nil
 			}},
 			{
@@ -508,6 +516,89 @@ resource "ovirt_load_balancer_member" "m" {
 					resource.TestCheckResourceAttr("ovirt_load_balancer.b", "ip_address", "10.71.0.200"),
 					resource.TestCheckResourceAttr(listener, "health_check.#", "0"),
 				),
+			},
+		},
+	})
+}
+
+// A floating IP for a load balancer, and a new one for another network.
+func TestAccOvirtOVN_floatingIP(t *testing.T) {
+	testAccSkipUnlessSet(t, envTestOVN)
+	t.Setenv("OVIRT_LEGACY_NETWORK", "false")
+	o := testAccFindObjects(t)
+	name := testAccName("ovnf")
+	config := func(floating string) string {
+		return testAccOVN(o, name, "one", 1400, false, 22, "", "") + fmt.Sprintf(`
+resource "ovirt_network" "ext" {
+  count         = 2
+  name          = "%[1]s-ext${count.index}"
+  datacenter_id = "%[2]s"
+  ovn {}
+}
+
+resource "ovirt_subnet" "ext" {
+  count      = 2
+  network_id = ovirt_network.ext[count.index].id
+  name       = "%[1]s-ext${count.index}"
+  cidr       = ["192.0.2.0/24", "198.51.100.0/24"][count.index]
+  gateway_ip = ["192.0.2.1", "198.51.100.1"][count.index]
+}
+
+resource "ovirt_router" "r" {
+  name                = "%[1]s"
+  external_network_id = ovirt_subnet.ext[0].network_id
+}
+
+resource "ovirt_router_interface" "i" {
+  router_id = ovirt_router.r.id
+  subnet_id = ovirt_subnet.s.id
+}
+
+resource "ovirt_load_balancer" "b" {
+  name      = "%[1]s"
+  subnet_id = ovirt_subnet.s.id
+}
+`, name, o.datacenterID) + floating
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		CheckDestroy:      resource.ComposeTestCheckFunc(testAccCheckNetworkDestroy, testAccCheckOVNDestroy(t)),
+		Steps: []resource.TestStep{
+			{Config: config("")},
+			{
+				Config: config(`
+resource "ovirt_floating_ip" "f" {
+  network_id       = ovirt_router.r.external_network_id
+  load_balancer_id = ovirt_load_balancer.b.id
+  depends_on       = [ovirt_router_interface.i]
+}`),
+				Check: func(s *terraform.State) error {
+					backend, err := testAccOVNBackend(t)
+					if err != nil {
+						return err
+					}
+					floatingIP, err := backend.FloatingIP(t.Context(), s.RootModule().Resources["ovirt_floating_ip.f"].Primary.ID)
+					if err != nil {
+						return err
+					}
+					balancer, err := backend.LoadBalancer(t.Context(), s.RootModule().Resources["ovirt_load_balancer.b"].Primary.ID)
+					if err != nil {
+						return err
+					}
+					if floatingIP.PortID != balancer.PortID {
+						return fmt.Errorf("the port %q has the floating IP, not the one of the load balancer", floatingIP.PortID)
+					}
+					return nil
+				},
+			},
+			{
+				Config: config(`
+resource "ovirt_floating_ip" "f" {
+  network_id = ovirt_subnet.ext[1].network_id
+  depends_on = [ovirt_router_interface.i]
+}`),
+				Check: resource.TestMatchResourceAttr("ovirt_floating_ip.f", "ip_address", regexp.MustCompile(`^198\.51\.100\.`)),
 			},
 		},
 	})

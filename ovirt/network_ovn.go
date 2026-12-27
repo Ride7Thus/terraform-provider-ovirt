@@ -221,11 +221,25 @@ func (c *providerContext) updateOVNNetwork(ctx context.Context, d *schema.Resour
 }
 
 // deleteOVNNetwork asks the engine first, it refuses to remove a network in use. The
-// other way round it would disconnect the VMs at its next synchronization.
+// other way round it would disconnect the VMs at its next synchronization. That also
+// applies to the copies the synchronization has made in other data centers.
 func (c *providerContext) deleteOVNNetwork(ctx context.Context, d *schema.ResourceData, conn *ovirtsdk4.Connection) error {
-	backend, _, err := c.networkBackend(ctx, conn, d.Get("ovn.0.network_provider_id").(string))
+	backend, providerID, err := c.networkBackend(ctx, conn, d.Get("ovn.0.network_provider_id").(string))
 	if err != nil {
 		return err
+	}
+	name := d.Get("name").(string)
+	copies, err := findExternalNetworks(conn, providerID, name)
+	if err != nil {
+		return err
+	}
+	for _, id := range copies {
+		if id == d.Id() {
+			continue
+		}
+		if err := removeEngineNetwork(conn, id); err != nil {
+			return fmt.Errorf("network %s is in another data center too, failed to remove it there: %w", name, err)
+		}
 	}
 	if err := removeEngineNetwork(conn, d.Id()); err != nil {
 		return err
@@ -293,20 +307,70 @@ func engineNetworkID(ctx context.Context, conn *ovirtsdk4.Connection, backend sd
 	if err != nil {
 		return "", err
 	}
-	resp, err := conn.SystemService().NetworksService().List().Send()
-	if err != nil {
+	ids, err := findExternalNetworks(conn, providerID, network.Name)
+	if err != nil || len(ids) == 0 {
 		return "", err
 	}
-	found := ""
-	for _, candidate := range resp.MustNetworks().Slice() {
-		if candidate.MustName() != network.Name || externalProviderID(candidate) != providerID {
-			continue
+	if slices.Contains(ids, current) {
+		return current, nil
+	}
+	return ids[0], nil
+}
+
+// isOtherNetwork tells if a change from one network of the engine to another one also
+// changes the network in OVN. It does not between the copies in several data centers.
+func isOtherNetwork(conn *ovirtsdk4.Connection, before, after string) (bool, error) {
+	if before == after {
+		return false, nil
+	}
+	if before == "" || after == "" {
+		return true, nil
+	}
+	var networks [2]*ovirtsdk4.Network
+	for i, id := range []string{before, after} {
+		resp, err := conn.SystemService().NetworksService().NetworkService(id).Get().Send()
+		if isNotFound(err) {
+			return true, nil
 		}
-		if id := candidate.MustId(); found == "" || id == current {
-			found = id
+		if err != nil {
+			return false, err
+		}
+		networks[i] = resp.MustNetwork()
+	}
+	provider := externalProviderID(networks[0])
+	return provider == "" || provider != externalProviderID(networks[1]) || networks[0].MustName() != networks[1].MustName(), nil
+}
+
+// ifOtherNetwork calls f if the network in OVN changes in a resource that exists.
+func ifOtherNetwork(key string, f func(d *schema.ResourceDiff) error) schema.CustomizeDiffFunc {
+	return func(_ context.Context, d *schema.ResourceDiff, meta interface{}) error {
+		if d.Id() == "" || !d.HasChange(key) {
+			return nil
+		}
+		if d.NewValueKnown(key) {
+			before, after := d.GetChange(key)
+			other, err := isOtherNetwork(meta.(*ovirtsdk4.Connection), before.(string), after.(string))
+			if err != nil || !other {
+				return err
+			}
+		}
+		return f(d)
+	}
+}
+
+// findExternalNetworks returns the IDs of the network in all data centers.
+func findExternalNetworks(conn *ovirtsdk4.Connection, providerID, name string) ([]string, error) {
+	resp, err := conn.SystemService().NetworksService().List().Send()
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, network := range resp.MustNetworks().Slice() {
+		if network.MustName() == name && externalProviderID(network) == providerID {
+			ids = append(ids, network.MustId())
 		}
 	}
-	return found, nil
+	return ids, nil
 }
 
 // updateNetworkClusters attaches the network to the added clusters and detaches it
@@ -355,8 +419,12 @@ func clusterHasNetwork(networks *ovirtsdk4.ClusterNetworksService, id string) (b
 }
 
 func readNetworkClusters(conn *ovirtsdk4.Connection, d *schema.ResourceData) error {
+	configured := expandStringSet(d, "cluster_ids")
+	if len(configured) == 0 {
+		return nil
+	}
 	var attached []string
-	for _, id := range expandStringSet(d, "cluster_ids") {
+	for _, id := range configured {
 		ok, err := clusterHasNetwork(conn.SystemService().ClustersService().ClusterService(id).NetworksService(), d.Id())
 		if err != nil && !isNotFound(err) {
 			return err

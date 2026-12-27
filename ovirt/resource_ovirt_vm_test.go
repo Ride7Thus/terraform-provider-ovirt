@@ -158,7 +158,9 @@ func TestAccOvirtVM_template(t *testing.T) {
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		IDRefreshName:     "ovirt_vm.vm",
-		CheckDestroy:      testAccCheckVMDestroy,
+		// the SDK writes a nested set as an empty one if there was no state before
+		IDRefreshIgnore: []string{"nics.0.security_group_ids"},
+		CheckDestroy:    testAccCheckVMDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccVMFromTemplate(o, name, "high_availability = true"),

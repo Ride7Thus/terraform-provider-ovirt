@@ -26,14 +26,12 @@ func resourceOvirtRouter(c *providerContext) *schema.Resource {
 		CustomizeDiff: customdiff.All(
 			c.requireExtendedNetwork("ovirt_router"),
 			// The address belongs to the network, another one has another address.
-			customdiff.IfValueChange("external_network_id",
-				func(_ context.Context, o, n, _ interface{}) bool { return o != n },
-				func(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
-					if d.Id() == "" || !d.GetRawConfig().GetAttr("external_ip_address").IsNull() {
-						return nil
-					}
-					return d.SetNewComputed("external_ip_address")
-				}),
+			ifOtherNetwork("external_network_id", func(d *schema.ResourceDiff) error {
+				if !d.GetRawConfig().GetAttr("external_ip_address").IsNull() {
+					return nil
+				}
+				return d.SetNewComputed("external_ip_address")
+			}),
 		),
 		Schema: map[string]*schema.Schema{
 			"name": {

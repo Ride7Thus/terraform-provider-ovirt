@@ -66,10 +66,19 @@ func resourceOvirtVnicProfile(c *providerContext) *schema.Resource {
 func (c *providerContext) resourceOvirtVnicProfileCreate(d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
-	network := ovirtsdk4.NewNetworkBuilder().Id(d.Get("network_id").(string)).MustBuild()
+	networkID := d.Get("network_id").(string)
+	networkResp, err := conn.SystemService().NetworksService().NetworkService(networkID).Get().Send()
+	if err != nil {
+		return fmt.Errorf("network %s: %w", networkID, err)
+	}
 	builder := ovirtsdk4.NewVnicProfileBuilder()
 
-	builder.Network(network)
+	builder.Network(ovirtsdk4.NewNetworkBuilder().Id(networkID).MustBuild())
+	if externalProviderID(networkResp.MustNetwork()) != "" {
+		// Without this the engine takes its default filter. libvirt has none for Open
+		// vSwitch, no VM with the profile would start.
+		builder.NetworkFilter(ovirtsdk4.NewNetworkFilterBuilder().MustBuild())
+	}
 	builder.Name(d.Get("name").(string))
 	if v, ok := d.GetOk("migratable"); ok {
 		builder.Migratable(v.(bool))
@@ -117,6 +126,9 @@ func (c *providerContext) resourceOvirtVnicProfileRead(d *schema.ResourceData, m
 	d.Set("network_id", profile.MustNetwork().MustId())
 	if v, ok := profile.Migratable(); ok {
 		d.Set("migratable", v)
+	} else {
+		// the engine has it only for passthrough profiles, an import needs the default
+		d.Set("migratable", d.Get("migratable"))
 	}
 	if v, ok := profile.PortMirroring(); ok {
 		d.Set("port_mirroring", v)

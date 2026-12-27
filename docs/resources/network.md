@@ -37,6 +37,9 @@ The following arguments are supported:
 * `cluster_ids` - (Optional) The clusters to attach the network to, VMs of a cluster can use only attached networks. The network is not a required one there. Attachments to clusters that are not listed are left alone: the engine attaches OVN networks to clusters by itself.
 * `ovn` - (Optional) Creates the network in OVN, not on the interfaces of the hosts. Conflicts with `vlan_id`. Adding or removing it creates a new network.
 
+The engine imports OVN networks into all data centers with clusters whose default network provider is OVN. A deletion removes these
+copies as well, and fails if one of them is in use.
+
 The `ovn` block supports:
 
 * `port_security` - (Optional) Apply security groups and drop traffic with foreign MAC addresses. IP addresses are not checked. Default is `true`.

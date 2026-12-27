@@ -23,7 +23,7 @@ disconnected while the address is in use.
 
 ## Argument Reference
 
-* `network_id` - (Required) The ID of the external `ovirt_network`, the same as `external_network_id` of the router. Changing this creates a new address.
+* `network_id` - (Required) The ID of the external `ovirt_network`, the same as `external_network_id` of the router. Changing this creates a new address, except between the copies of one OVN network in several data centers.
 * `ip_address` - (Optional) The address, any free one of the network if not set. Changing this creates a new address.
 * `description` - (Optional) A description of the address.
 * `vm_id` - (Optional) The ID of the VM that gets the address. Without it, the address is only reserved.

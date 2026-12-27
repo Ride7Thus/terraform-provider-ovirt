@@ -160,7 +160,7 @@ func TestPortSecurityGroups(t *testing.T) {
 	if _, err := backend.PortOfNIC(t.Context(), "nic2"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("got %v for a vNIC without a port", err)
 	}
-	if _, err := backend.CreatePort(t.Context(), Port{NetworkID: "n1", NICID: "nic1", Name: "eth0", MAC: "02:00:00:00:00:01", SecurityGroupIDs: []string{"g1"}}); err != nil {
+	if _, err := backend.CreatePort(t.Context(), Port{NetworkID: "n1", NICID: "nic1", Name: "eth0", MAC: "02:00:00:00:00:01", SecurityGroupIDs: []string{"g1", "g0"}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := backend.SetPortSecurityGroups(t.Context(), "p1", nil); err != nil {
@@ -170,11 +170,11 @@ func TestPortSecurityGroups(t *testing.T) {
 		body, _ := r.Body["port"].(map[string]any)
 		switch r.Method {
 		case http.MethodPost:
-			if body["device_owner"] != "oVirt" || body["device_id"] != "nic1" || !reflect.DeepEqual(body["security_groups"], []any{"g1"}) {
+			if body["device_owner"] != "oVirt" || body["device_id"] != "nic1" || !reflect.DeepEqual(body["security_groups"], []any{"g1", "Default"}) {
 				t.Errorf("the engine would not find the port or it has other groups: %v", body)
 			}
 		case http.MethodPut:
-			if !reflect.DeepEqual(body, map[string]any{"security_groups": []any{"default"}}) {
+			if !reflect.DeepEqual(body, map[string]any{"security_groups": []any{"Default"}}) {
 				t.Errorf("got %v", body)
 			}
 		}

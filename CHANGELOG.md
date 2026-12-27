@@ -9,6 +9,7 @@
   - `ip_address` of a single vNIC (`nics` of `ovirt_vm`, `ovirt_vnic`)
   - `security_group_ids` of a single vNIC (`nics` of `ovirt_vm`, `ovirt_vnic`) and of `ovirt_vnic_profile`
 - `ovirt_network`: `cluster_ids` attaches the network to clusters
+- `ovirt_vnic_profile`: profiles of OVN networks have no network filter. With the default one of the engine, no VM started
 
 ## v5.1.0 (2026-12-27)
 
