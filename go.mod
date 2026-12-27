@@ -6,6 +6,7 @@ go 1.27
 replace github.com/ovirt/go-ovirt/v4 => github.com/Ride7Thus/go-ovirt/v4 v4.5.1-0.20260309141105-e2dd5ef788e3
 
 require (
+	github.com/gophercloud/gophercloud/v2 v2.16.0
 	github.com/hashicorp/terraform-plugin-sdk/v2 v2.41.1
 	github.com/hashicorp/terraform-plugin-testing v1.16.0
 	github.com/ovirt/go-ovirt/v4 v4.5.0

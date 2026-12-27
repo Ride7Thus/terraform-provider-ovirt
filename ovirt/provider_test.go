@@ -21,7 +21,10 @@ import (
 
 // testAccProvider is the instance the tests run against: the checks read its
 // connection through Meta().
-var testAccProvider = ProviderContext()()
+var (
+	testAccProviderContext = &providerContext{semaphores: newSemaphoreProvider()}
+	testAccProvider        = testAccProviderContext.Provider()
+)
 
 var testAccProviderFactories = map[string]func() (*schema.Provider, error){
 	"ovirt": func() (*schema.Provider, error) { return testAccProvider, nil },

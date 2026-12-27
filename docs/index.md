@@ -42,4 +42,23 @@ The following arguments are supported:
 * `cafile` - (Optional) Path to a file containing the CA certificate for the oVirt engine API in PEM format. If omitted, the `OVIRT_CAFILE` environment variable is used.
 * `ca_bundle` - (Optional) The CA certificate for the oVirt engine API in PEM format. If omitted, the `OVIRT_CA_BUNDLE` environment variable is used.
 * `insecure` - (Optional) Disable oVirt engine certificate verification. This is *not* recommended. If omitted, the `OVIRT_INSECURE` environment variable is used.
+* `legacy_network` - (Optional) Manage networks only through the engine, see below. Default is `true`. If omitted, the `OVIRT_LEGACY_NETWORK` environment variable is used.
 * `headers` - (Optional) A bunch of key-value pairs as the headers of the HTTP connection. The headers will be sent along with each API request, and could be overwrote with the header values specified in individual request.
+
+## legacy\_network
+
+With `legacy_network = true`, the default, networks are managed only through the API of the engine, as in earlier versions. The
+provider does not connect to anything else.
+
+`legacy_network = false` adds the functions of the external network provider of the engine, `ovirt-provider-ovn`:
+
+* the block `ovn` of [ovirt_network](resources/network.md)
+* [ovirt_subnet](resources/subnet.md), [ovirt_security_group](resources/security_group.md) and [ovirt_security_group_rule](resources/security_group_rule.md)
+* `security_group_ids` of `nics` in [ovirt_vm](resources/vm.md), of [ovirt_vnic](resources/vnic.md) and of [ovirt_vnic_profile](resources/vnic_profile.md)
+
+They are an error in the plan while `legacy_network` is `true`. Existing networks do not change with the option: only a network
+with the block `ovn` is one of OVN.
+
+There is nothing else to configure. The addresses of the network provider come from the engine, `username` and `password` have to
+be accepted by it, and its certificate is checked like the one of the engine. The machine that runs Terraform has to reach its
+ports, 9696 and 35357 by default.

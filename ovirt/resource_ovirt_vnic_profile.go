@@ -9,6 +9,8 @@ package ovirt
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
@@ -16,16 +18,28 @@ import (
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
-func resourceOvirtVnicProfile() *schema.Resource {
+func resourceOvirtVnicProfile(c *providerContext) *schema.Resource {
 	return &schema.Resource{
-		Create:               resourceOvirtVnicProfileCreate,
-		Read:                 resourceOvirtVnicProfileRead,
-		Update:               resourceOvirtVnicProfileUpdate,
+		Create:               c.resourceOvirtVnicProfileCreate,
+		Read:                 c.resourceOvirtVnicProfileRead,
+		Update:               c.resourceOvirtVnicProfileUpdate,
 		DeleteWithoutTimeout: withContext(resourceOvirtVnicProfileDelete),
 		Importer: &schema.ResourceImporter{
 			State: schema.ImportStatePassthrough,
 		},
+		CustomizeDiff: func(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+			if c.networks.legacy && len(d.Get("security_group_ids").(*schema.Set).List()) > 0 {
+				return legacyNetworkError("security_group_ids")
+			}
+			return nil
+		},
 		Schema: map[string]*schema.Schema{
+			"security_group_ids": {
+				Type:        schema.TypeSet,
+				Optional:    true,
+				Elem:        &schema.Schema{Type: schema.TypeString},
+				Description: "Security groups of the vNICs, the default group if not set. Needs legacy_network = false",
+			},
 			"name": {
 				Type:     schema.TypeString,
 				Required: true,
@@ -49,7 +63,7 @@ func resourceOvirtVnicProfile() *schema.Resource {
 	}
 }
 
-func resourceOvirtVnicProfileCreate(d *schema.ResourceData, meta interface{}) error {
+func (c *providerContext) resourceOvirtVnicProfileCreate(d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
 	network := ovirtsdk4.NewNetworkBuilder().Id(d.Get("network_id").(string)).MustBuild()
@@ -64,6 +78,10 @@ func resourceOvirtVnicProfileCreate(d *schema.ResourceData, meta interface{}) er
 		builder.PortMirroring(v.(bool))
 	}
 
+	if groups := expandStringSet(d, "security_group_ids"); len(groups) > 0 {
+		builder.CustomPropertiesOfAny(withSecurityGroups(nil, groups)...)
+	}
+
 	addResp, err := conn.SystemService().VnicProfilesService().
 		Add().
 		Profile(builder.MustBuild()).
@@ -74,10 +92,10 @@ func resourceOvirtVnicProfileCreate(d *schema.ResourceData, meta interface{}) er
 
 	d.SetId(addResp.MustProfile().MustId())
 
-	return resourceOvirtVnicProfileRead(d, meta)
+	return c.resourceOvirtVnicProfileRead(d, meta)
 }
 
-func resourceOvirtVnicProfileRead(d *schema.ResourceData, meta interface{}) error {
+func (c *providerContext) resourceOvirtVnicProfileRead(d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 	getResp, err := conn.SystemService().VnicProfilesService().
 		ProfileService(d.Id()).
@@ -103,11 +121,16 @@ func resourceOvirtVnicProfileRead(d *schema.ResourceData, meta interface{}) erro
 	if v, ok := profile.PortMirroring(); ok {
 		d.Set("port_mirroring", v)
 	}
+	if !c.networks.legacy {
+		if err := d.Set("security_group_ids", securityGroupsOf(customPropertiesOf(profile))); err != nil {
+			return err
+		}
+	}
 
 	return nil
 }
 
-func resourceOvirtVnicProfileUpdate(d *schema.ResourceData, meta interface{}) error {
+func (c *providerContext) resourceOvirtVnicProfileUpdate(d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 	profileService := conn.SystemService().VnicProfilesService().ProfileService(d.Id())
 
@@ -121,6 +144,16 @@ func resourceOvirtVnicProfileUpdate(d *schema.ResourceData, meta interface{}) er
 	if d.HasChange("port_mirroring") {
 		newBuilder.PortMirroring(d.Get("port_mirroring").(bool))
 	}
+	if d.HasChange("security_group_ids") {
+		// the request replaces all custom properties
+		getResp, err := profileService.Get().Send()
+		if err != nil {
+			return err
+		}
+		newBuilder.CustomProperties(&ovirtsdk4.CustomPropertySlice{})
+		newBuilder.CustomPropertiesOfAny(withSecurityGroups(
+			customPropertiesOf(getResp.MustProfile()), expandStringSet(d, "security_group_ids"))...)
+	}
 	_, err := profileService.Update().
 		Profile(newBuilder.MustBuild()).
 		Send()
@@ -128,7 +161,7 @@ func resourceOvirtVnicProfileUpdate(d *schema.ResourceData, meta interface{}) er
 		return err
 	}
 
-	return resourceOvirtVnicProfileRead(d, meta)
+	return c.resourceOvirtVnicProfileRead(d, meta)
 }
 
 func resourceOvirtVnicProfileDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
@@ -152,4 +185,55 @@ func resourceOvirtVnicProfileDelete(ctx context.Context, d *schema.ResourceData,
 		return err
 	}
 	return nil
+}
+
+// securityGroupsProperty is the custom property of a vNIC profile the engine takes
+// the security groups of external networks from: IDs separated by commas.
+const securityGroupsProperty = "SecurityGroups"
+
+func customPropertiesOf(profile *ovirtsdk4.VnicProfile) []*ovirtsdk4.CustomProperty {
+	if properties, ok := profile.CustomProperties(); ok {
+		return properties.Slice()
+	}
+	return nil
+}
+
+func securityGroupsOf(properties []*ovirtsdk4.CustomProperty) []string {
+	var groups []string
+	for _, property := range properties {
+		if name, _ := property.Name(); name != securityGroupsProperty {
+			continue
+		}
+		value, _ := property.Value()
+		for _, id := range strings.Split(value, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				groups = append(groups, id)
+			}
+		}
+	}
+	return groups
+}
+
+// withSecurityGroups returns the properties with these security groups and without
+// the property if there are none: the default group applies then.
+func withSecurityGroups(properties []*ovirtsdk4.CustomProperty, groups []string) []*ovirtsdk4.CustomProperty {
+	var result []*ovirtsdk4.CustomProperty
+	for _, property := range properties {
+		if name, _ := property.Name(); name != securityGroupsProperty {
+			result = append(result, property)
+		}
+	}
+	if len(groups) > 0 {
+		result = append(result, ovirtsdk4.NewCustomPropertyBuilder().
+			Name(securityGroupsProperty).Value(strings.Join(groups, ",")).MustBuild())
+	}
+	return result
+}
+
+// hasSecurityGroupsProperty is true for an empty property too, it means no groups.
+func hasSecurityGroupsProperty(properties []*ovirtsdk4.CustomProperty) bool {
+	return slices.ContainsFunc(properties, func(property *ovirtsdk4.CustomProperty) bool {
+		name, _ := property.Name()
+		return name == securityGroupsProperty
+	})
 }

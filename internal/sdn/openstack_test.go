@@ -1,0 +1,198 @@
+package sdn
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"sync"
+	"testing"
+)
+
+type request struct {
+	Method, Path string
+	Body         map[string]any
+}
+
+// fakeAPI logs in everybody and answers the other requests with replies.
+func fakeAPI(t *testing.T, replies map[string]string) (Backend, func() []request) {
+	t.Helper()
+	var mu sync.Mutex
+	var requests []request
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v2.0/tokens" {
+			fmt.Fprintf(w, `{"access":{"token":{"id":"t","expires":"2100-01-01T00:00:00Z"},"serviceCatalog":[
+				{"type":"network","name":"neutron","endpoints":[{"publicURL":"%s/","region":"RegionOne"}]}]}}`, server.URL)
+			return
+		}
+		if r.URL.Path == "/" {
+			fmt.Fprintf(w, `{"versions":[{"id":"v2.0","status":"CURRENT","links":[{"href":"%s/v2.0/","rel":"self"}]}]}`, server.URL)
+			return
+		}
+		if r.Header.Get("X-Auth-Token") != "t" {
+			t.Errorf("%s %s without the token", r.Method, r.URL)
+		}
+		got := request{Method: r.Method, Path: r.URL.Path}
+		if data, _ := io.ReadAll(r.Body); len(data) > 0 {
+			if err := json.Unmarshal(data, &got.Body); err != nil {
+				t.Errorf("%s %s: %s", r.Method, r.URL, err)
+			}
+		}
+		mu.Lock()
+		requests = append(requests, got)
+		mu.Unlock()
+		reply, ok := replies[r.Method+" "+r.URL.Path]
+		switch {
+		case !ok:
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, `{"error":{"message":"no such thing","code":404,"title":"Not Found"}}`)
+		case r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, reply)
+		case r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			fmt.Fprint(w, reply)
+		}
+	}))
+	t.Cleanup(server.Close)
+	backend, err := NewOpenStack(t.Context(), OpenStackConfig{AuthURL: server.URL + "/v2.0/", Username: "admin@internal", Password: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return backend, func() []request {
+		mu.Lock()
+		defer mu.Unlock()
+		return requests
+	}
+}
+
+func TestNetworkRequests(t *testing.T) {
+	reply := `{"network":{"id":"n1","name":"net","description":"d","mtu":1442,"port_security_enabled":true,"ovn_metadata_enabled":true,
+		"provider:network_type":"vlan","provider:physical_network":"phys","provider:segmentation_id":7}}`
+	backend, requests := fakeAPI(t, map[string]string{"POST /v2.0/networks": reply, "PUT /v2.0/networks/n1": reply})
+
+	network, err := backend.CreateNetwork(t.Context(), Network{Name: "net", PhysicalNetwork: "phys", VLAN: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Network{ID: "n1", Name: "net", Description: "d", MTU: 1442, PortSecurity: true, Metadata: true, PhysicalNetwork: "phys", VLAN: 7}
+	if *network != want {
+		t.Errorf("got %+v, want %+v", *network, want)
+	}
+	if _, err := backend.UpdateNetwork(t.Context(), Network{ID: "n1", Name: "net"}); err != nil {
+		t.Fatal(err)
+	}
+	// false and empty values have to be in the request, or they would not be changed
+	wantBodies := []map[string]any{
+		{"name": "net", "description": "", "port_security_enabled": false, "ovn_metadata_enabled": false,
+			"provider:network_type": "vlan", "provider:physical_network": "phys", "provider:segmentation_id": 7.0},
+		{"name": "net", "description": "", "port_security_enabled": false, "ovn_metadata_enabled": false},
+	}
+	for i, r := range requests() {
+		if !reflect.DeepEqual(r.Body["network"], any(wantBodies[i])) {
+			t.Errorf("request %d is %v, want %v", i, r.Body["network"], wantBodies[i])
+		}
+	}
+}
+
+func TestSecurityGroupRule(t *testing.T) {
+	backend, requests := fakeAPI(t, map[string]string{"POST /v2.0/security-group-rules": `{"security_group_rule":{"id":"r1","security_group_id":"g1",
+		"direction":"ingress","ethertype":"IPv4","protocol":"tcp","port_range_min":22,"port_range_max":22,
+		"remote_ip_prefix":"10.0.0.0/8","remote_group_id":null,"description":null}}`})
+	port := 22
+	rule, err := backend.CreateSecurityGroupRule(t.Context(), SecurityGroupRule{
+		SecurityGroupID: "g1", Ingress: true, Protocol: "tcp", PortMin: &port, PortMax: &port, RemoteCIDR: "10.0.0.0/8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rule.Ingress || rule.IPv6 || *rule.PortMin != 22 || rule.RemoteCIDR != "10.0.0.0/8" || rule.RemoteGroupID != "" {
+		t.Errorf("got %+v", rule)
+	}
+	want := map[string]any{"security_group_id": "g1", "direction": "ingress", "ethertype": "IPv4", "protocol": "tcp",
+		"port_range_min": 22.0, "port_range_max": 22.0, "remote_ip_prefix": "10.0.0.0/8"}
+	if got := requests()[0].Body["security_group_rule"]; !reflect.DeepEqual(got, any(want)) {
+		t.Errorf("the request is %v, want %v", got, want)
+	}
+}
+
+func TestNotFound(t *testing.T) {
+	backend, _ := fakeAPI(t, nil)
+	if _, err := backend.Subnet(t.Context(), "x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("got %v", err)
+	}
+	if err := backend.DeleteNetwork(t.Context(), "x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestPortSecurityGroups(t *testing.T) {
+	port := func(owner, groups string) string {
+		return `{"id":"p1","network_id":"n1","name":"eth0","mac_address":"02:00:00:00:00:01","device_id":"nic1","device_owner":"` + owner + `","security_groups":[` + groups + `]}`
+	}
+	backend, requests := fakeAPI(t, map[string]string{
+		"GET /v2.0/ports": `{"ports":[` + port("network:router_interface", "") + "," + port("oVirt", `"Default","g1"`) + `]}`,
+		// the default group is found by its name
+		"GET /v2.0/security-groups/Default": `{"security_group":{"id":"g0","name":"Default"}}`,
+		"POST /v2.0/ports":                  `{"port":` + port("oVirt", `"g1"`) + `}`,
+		"PUT /v2.0/ports/p1":                `{"port":` + port("oVirt", `"Default"`) + `}`,
+	})
+	got, err := backend.PortOfNIC(t.Context(), "nic1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &Port{ID: "p1", NetworkID: "n1", NICID: "nic1", Name: "eth0", MAC: "02:00:00:00:00:01", SecurityGroupIDs: []string{"g0", "g1"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	if _, err := backend.PortOfNIC(t.Context(), "nic2"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("got %v for a vNIC without a port", err)
+	}
+	if _, err := backend.CreatePort(t.Context(), Port{NetworkID: "n1", NICID: "nic1", Name: "eth0", MAC: "02:00:00:00:00:01", SecurityGroupIDs: []string{"g1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backend.SetPortSecurityGroups(t.Context(), "p1", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range requests() {
+		body, _ := r.Body["port"].(map[string]any)
+		switch r.Method {
+		case http.MethodPost:
+			if body["device_owner"] != "oVirt" || body["device_id"] != "nic1" || !reflect.DeepEqual(body["security_groups"], []any{"g1"}) {
+				t.Errorf("the engine would not find the port or it has other groups: %v", body)
+			}
+		case http.MethodPut:
+			if !reflect.DeepEqual(body, map[string]any{"security_groups": []any{"default"}}) {
+				t.Errorf("got %v", body)
+			}
+		}
+	}
+}
+
+// All kinds of updates get through the client library.
+func TestUpdates(t *testing.T) {
+	backend, requests := fakeAPI(t, map[string]string{
+		"PUT /v2.0/subnets/s1":         `{"subnet":{"id":"s1","name":"s","cidr":"10.0.0.0/24","dns_nameservers":["10.0.0.2"]}}`,
+		"PUT /v2.0/security-groups/g1": `{"security_group":{"id":"g1","name":"g"}}`,
+	})
+	if _, err := backend.UpdateSubnet(t.Context(), Subnet{ID: "s1", Name: "s", DNSServers: []string{"10.0.0.2"}}); err != nil {
+		t.Error(err)
+	}
+	if _, err := backend.UpdateSecurityGroup(t.Context(), SecurityGroup{ID: "g1", Name: "g"}); err != nil {
+		t.Error(err)
+	}
+	want := []map[string]any{
+		{"subnet": map[string]any{"name": "s", "description": "", "dns_nameservers": []any{"10.0.0.2"}}},
+		{"security_group": map[string]any{"name": "g", "description": ""}},
+	}
+	for i, r := range requests() {
+		if !reflect.DeepEqual(r.Body, want[i]) {
+			t.Errorf("request %d is %v, want %v", i, r.Body, want[i])
+		}
+	}
+}

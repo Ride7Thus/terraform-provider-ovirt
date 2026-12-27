@@ -39,8 +39,9 @@ const (
 func resourceOvirtVM(c *providerContext) *schema.Resource {
 	return &schema.Resource{
 		CreateWithoutTimeout: withContext(c.resourceOvirtVMCreate),
-		Read:                 resourceOvirtVMRead,
-		UpdateWithoutTimeout: withContext(resourceOvirtVMUpdate),
+		ReadWithoutTimeout:   withContext(c.resourceOvirtVMRead),
+		UpdateWithoutTimeout: withContext(c.resourceOvirtVMUpdate),
+		CustomizeDiff:        c.checkVMNICSecurityGroups,
 		DeleteWithoutTimeout: withContext(resourceOvirtVMDelete),
 
 		Timeouts: &schema.ResourceTimeout{
@@ -207,6 +208,7 @@ func resourceOvirtVM(c *providerContext) *schema.Resource {
 							Required: true,
 							ForceNew: true,
 						},
+						"security_group_ids": nicSecurityGroupsSchema(),
 						"mac": {
 							Type:     schema.TypeString,
 							Required: false,
@@ -1014,6 +1016,9 @@ func (c *providerContext) resourceOvirtVMCreate(ctx context.Context, d *schema.R
 		if err != nil {
 			return err
 		}
+		if err := c.updateVMNICSecurityGroups(ctx, conn, d); err != nil {
+			return err
+		}
 	}
 
 	// remove graphic devices for high performance VM
@@ -1099,7 +1104,7 @@ func (c *providerContext) resourceOvirtVMCreate(ctx context.Context, d *schema.R
 		log.Printf("[DEBUG] VM (%s) status has became to up", d.Id())
 	}
 
-	return resourceOvirtVMRead(d, meta)
+	return c.resourceOvirtVMRead(ctx, d, meta)
 }
 
 func ovirtRemoveGraphicsConsoles(vmID string, meta interface{}) error {
@@ -1183,7 +1188,7 @@ func versionCompare(v *ovirtsdk4.Version, other *ovirtsdk4.Version) (int64, erro
 	return result, nil
 }
 
-func resourceOvirtVMUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
+func (c *providerContext) resourceOvirtVMUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	// If the update fails or is interrupted, the state keeps the old values.
 	d.Partial(true)
 	conn := meta.(*ovirtsdk4.Connection)
@@ -1350,6 +1355,9 @@ func resourceOvirtVMUpdate(ctx context.Context, d *schema.ResourceData, meta int
 		if err := renameNics(vmService, d); err != nil {
 			return err
 		}
+		if err := c.updateVMNICSecurityGroups(ctx, conn, d); err != nil {
+			return err
+		}
 	}
 
 	if d.HasChange("root_block_device.0") && !d.IsNewResource() {
@@ -1436,10 +1444,17 @@ func resourceOvirtVMUpdate(ctx context.Context, d *schema.ResourceData, meta int
 			return fmt.Errorf("error to up VM %s after apply changes: %w", d.Id(), err)
 		}
 	}
-	return resourceOvirtVMRead(d, meta)
+	return c.resourceOvirtVMRead(ctx, d, meta)
 }
 
-func resourceOvirtVMRead(d *schema.ResourceData, meta interface{}) error {
+func (c *providerContext) resourceOvirtVMRead(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
+	if err := readOvirtVM(d, meta); err != nil {
+		return err
+	}
+	return c.readVMNICSecurityGroups(ctx, meta.(*ovirtsdk4.Connection), d)
+}
+
+func readOvirtVM(d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
 	getVmresp, err := conn.SystemService().VmsService().
@@ -1613,6 +1628,9 @@ func mergeNics(configured []interface{}, actual []map[string]interface{}) []map[
 			if nic[key] != "" {
 				nic[key] = matched[i][key]
 			}
+		}
+		if groups, ok := c.(map[string]interface{})["security_group_ids"]; ok {
+			nic["security_group_ids"] = groups
 		}
 		result = append(result, nic)
 	}

@@ -100,3 +100,8 @@ func withContext(f func(context.Context, *schema.ResourceData, interface{}) erro
 		return diag.FromErr(f(ctx, d, meta))
 	}
 }
+
+// expandStringSet returns the values of a set in a stable order.
+func expandStringSet(d *schema.ResourceData, key string) []string {
+	return expandSortedSet(d.Get(key))
+}

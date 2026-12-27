@@ -7,6 +7,7 @@
 package ovirt
 
 import (
+	"context"
 	"fmt"
 	"log"
 
@@ -14,15 +15,23 @@ import (
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
-func resourceOvirtVnic() *schema.Resource {
+func resourceOvirtVnic(c *providerContext) *schema.Resource {
 	return &schema.Resource{
-		Create: resourceOvirtVnicCreate,
-		Read:   resourceOvirtVnicRead,
-		Delete: resourceOvirtVnicDelete,
+		CreateWithoutTimeout: withContext(c.resourceOvirtVnicCreate),
+		ReadWithoutTimeout:   withContext(c.resourceOvirtVnicRead),
+		UpdateWithoutTimeout: withContext(c.resourceOvirtVnicUpdate),
+		Delete:               resourceOvirtVnicDelete,
+		CustomizeDiff: func(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+			if c.networks.legacy && d.Get("security_group_ids").(*schema.Set).Len() > 0 {
+				return legacyNetworkError("security_group_ids")
+			}
+			return nil
+		},
 		Importer: &schema.ResourceImporter{
 			State: schema.ImportStatePassthrough,
 		},
 		Schema: map[string]*schema.Schema{
+			"security_group_ids": nicSecurityGroupsSchema(),
 			"vm_id": {
 				Type:     schema.TypeString,
 				Required: true,
@@ -42,23 +51,24 @@ func resourceOvirtVnic() *schema.Resource {
 	}
 }
 
-func resourceOvirtVnicCreate(d *schema.ResourceData, meta interface{}) error {
+func (c *providerContext) resourceOvirtVnicCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 	vmService := conn.SystemService().
 		VmsService().
 		VmService(d.Get("vm_id").(string))
 
-	addVnicResp, err := vmService.NicsService().
-		Add().
-		Nic(
-			ovirtsdk4.NewNicBuilder().
-				Name(d.Get("name").(string)).
-				VnicProfile(
-					ovirtsdk4.NewVnicProfileBuilder().
-						Id(d.Get("vnic_profile_id").(string)).
-						MustBuild()).
-				MustBuild()).
-		Send()
+	groups := expandStringSet(d, "security_group_ids")
+	builder := ovirtsdk4.NewNicBuilder().
+		Name(d.Get("name").(string)).
+		VnicProfile(
+			ovirtsdk4.NewVnicProfileBuilder().
+				Id(d.Get("vnic_profile_id").(string)).
+				MustBuild())
+	if len(groups) > 0 {
+		// a running VM must not be connected before the groups are set
+		builder.Plugged(false)
+	}
+	addVnicResp, err := vmService.NicsService().Add().Nic(builder.MustBuild()).Send()
 	if err != nil {
 		return err
 	}
@@ -69,10 +79,18 @@ func resourceOvirtVnicCreate(d *schema.ResourceData, meta interface{}) error {
 
 	// The vnic could not be fetched via the vnic ID alone.
 	d.SetId(d.Get("vm_id").(string) + ":" + vnic.MustId())
-	return resourceOvirtVnicRead(d, meta)
+	if len(groups) > 0 {
+		if err := c.setNICSecurityGroups(ctx, conn, d.Get("vm_id").(string), vnic.MustId(), groups); err != nil {
+			return err
+		}
+		if _, err := vmService.NicsService().NicService(vnic.MustId()).Activate().Send(); err != nil {
+			return fmt.Errorf("failed to activate vNIC %s: %w", vnic.MustName(), err)
+		}
+	}
+	return c.resourceOvirtVnicRead(ctx, d, meta)
 }
 
-func resourceOvirtVnicRead(d *schema.ResourceData, meta interface{}) error {
+func (c *providerContext) resourceOvirtVnicRead(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 	parts, err := parseResourceID(d.Id(), 2)
 	if err != nil {
@@ -97,9 +115,29 @@ func resourceOvirtVnicRead(d *schema.ResourceData, meta interface{}) error {
 	}
 
 	d.Set("name", getVnicResp.MustNic().MustName())
-	d.Set("vnic_profile_id", getVnicResp.MustNic().MustVnicProfile().MustId())
+	profileID := getVnicResp.MustNic().MustVnicProfile().MustId()
+	d.Set("vnic_profile_id", profileID)
+	if c.networks.legacy || len(expandStringSet(d, "security_group_ids")) == 0 {
+		return nil
+	}
+	groups, err := c.nicSecurityGroups(ctx, conn, profileID, vnicID)
+	if err != nil {
+		return err
+	}
+	return d.Set("security_group_ids", groups)
+}
 
-	return nil
+func (c *providerContext) resourceOvirtVnicUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
+	d.Partial(true)
+	parts, err := parseResourceID(d.Id(), 2)
+	if err != nil {
+		return err
+	}
+	if err := c.setNICSecurityGroups(ctx, meta.(*ovirtsdk4.Connection), parts[0], parts[1], expandStringSet(d, "security_group_ids")); err != nil {
+		return err
+	}
+	d.Partial(false)
+	return c.resourceOvirtVnicRead(ctx, d, meta)
 }
 
 func resourceOvirtVnicDelete(d *schema.ResourceData, meta interface{}) error {

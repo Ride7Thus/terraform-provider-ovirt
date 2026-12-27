@@ -76,3 +76,19 @@ Known problems of the provider. Most of them come from the classic code base, a 
 | PRV-3 | low | fixed, engine | Data sources get a new random `id` on every read. An output with the whole data source always shows a change. |
 | PRV-4 | medium | fixed, engine | Most acceptance tests expect objects with fixed UUIDs of somebody's engine and cannot run elsewhere. The tests of `ovirt_host`, `ovirt_storage_domain` and `ovirt_user` are rewritten, but have not run yet. |
 | DOC-1 | low | fixed, review | `root_block_device`, `nic`, `hostcpu_passthrough`, `comment`, `description` of a VM and `disk_profile_id` of a disk are not documented. |
+
+## OVN functions
+
+What `legacy_network = false` is to offer. The resources know only `internal/sdn`. The OpenStack compatible API of
+ovirt-provider-ovn behind it is temporary and is to be replaced by an own API, without changes of configurations and states.
+
+| ID | Status | Function |
+|---|---|---|
+| OVN-1 | written | Networks (`ovn` of `ovirt_network`), `ovirt_subnet`, attachment to clusters |
+| OVN-2 | written | `ovirt_security_group`, `ovirt_security_group_rule`, groups of vNICs and of vNIC profiles |
+| OVN-3 | open | Fixed IP addresses of vNICs |
+| OVN-4 | open | `ovirt_router` with interfaces, routes and an external gateway |
+| OVN-5 | open | `ovirt_floating_ip`, given to a vNIC |
+| OVN-6 | open | Load balancer with listeners, pools, members and health monitors |
+| OVN-7 | open | Data sources of the objects above and of the network providers |
+| OVN-8 | open | Default network provider of `ovirt_cluster` |
