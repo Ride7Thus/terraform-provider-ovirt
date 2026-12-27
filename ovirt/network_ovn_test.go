@@ -225,21 +225,201 @@ resource "ovirt_vnic_profile" "p" {
 func testAccCheckOVNDestroy(t *testing.T) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		for _, rs := range s.RootModule().Resources {
-			if rs.Type != "ovirt_network" && rs.Type != "ovirt_security_group" {
+			switch rs.Type {
+			case "ovirt_network", "ovirt_security_group", "ovirt_router", "ovirt_floating_ip":
+			default:
 				continue
 			}
 			backend, err := testAccOVNBackend(t)
 			if err != nil {
 				return err
 			}
-			if rs.Type == "ovirt_network" {
+			switch rs.Type {
+			case "ovirt_network":
 				_, err = backend.Network(t.Context(), rs.Primary.Attributes["ovn.0.id"])
-			} else {
+			case "ovirt_security_group":
 				_, err = backend.SecurityGroup(t.Context(), rs.Primary.ID)
+			case "ovirt_router":
+				_, err = backend.Router(t.Context(), rs.Primary.ID)
+			case "ovirt_floating_ip":
+				_, err = backend.FloatingIP(t.Context(), rs.Primary.ID)
 			}
 			if !errors.Is(err, sdn.ErrNotFound) {
 				return fmt.Errorf("%s %s is still there: %v", rs.Type, rs.Primary.ID, err)
 			}
+		}
+		return nil
+	}
+}
+
+// A VM behind a router: fixed addresses, a floating IP that moves from one vNIC to the
+// other, and changes of the router. The external network is not connected to anything,
+// but the network provider needs a gateway chassis for floating IPs.
+func TestAccOvirtOVN_router(t *testing.T) {
+	testAccSkipUnlessSet(t, envTestOVN)
+	t.Setenv("OVIRT_LEGACY_NETWORK", "false")
+	o := testAccFindObjects(t)
+	name := testAccName("ovnr")
+	config := func(memory int, router, eth0, eth1, floating string) string {
+		return testAccOVN(o, name, "one", 1400, false, 22, "", "") + fmt.Sprintf(`
+resource "ovirt_network" "ext" {
+  name          = "%[1]s-ext"
+  datacenter_id = "%[2]s"
+  ovn {}
+}
+
+resource "ovirt_subnet" "ext" {
+  network_id = ovirt_network.ext.id
+  name       = "%[1]s-ext"
+  cidr       = "192.0.2.0/24"
+  gateway_ip = "192.0.2.1"
+}
+
+resource "ovirt_router" "r" {
+  name = "%[1]s"
+  %[6]s
+  depends_on = [ovirt_subnet.ext]
+}
+
+resource "ovirt_router_interface" "i" {
+  router_id = ovirt_router.r.id
+  subnet_id = ovirt_subnet.s.id
+}
+
+resource "ovirt_vm" "vm" {
+  name        = "%[1]s"
+  cluster_id  = "%[3]s"
+  template_id = "%[4]s"
+  memory      = %[5]d
+  nics {
+    name            = "eth0"
+    vnic_profile_id = ovirt_vnic_profile.p.id
+    %[7]s
+  }
+  depends_on = [ovirt_subnet.s]
+}
+
+resource "ovirt_vnic" "eth1" {
+  name            = "eth1"
+  vm_id           = ovirt_vm.vm.id
+  vnic_profile_id = ovirt_vnic_profile.p.id
+  %[8]s
+}
+`, name, o.datacenterID, o.clusterID, o.templateID, memory, router, eth0, eth1) + floating
+	}
+	floating := func(attributes string) string {
+		return `
+resource "ovirt_floating_ip" "f" {
+  network_id = ovirt_network.ext.id
+  ` + attributes + `
+  depends_on = [ovirt_router_interface.i, ovirt_vnic.eth1]
+}
+`
+	}
+	const (
+		external = "external_network_id = ovirt_network.ext.id\n"
+		route    = "route {\n cidr = \"10.72.0.0/16\"\n next_hop = \"10.71.0.99\"\n}\n"
+	)
+	resource.Test(t, resource.TestCase{
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		CheckDestroy:      resource.ComposeTestCheckFunc(testAccCheckVMDestroy, testAccCheckNetworkDestroy, testAccCheckOVNDestroy(t)),
+		Steps: []resource.TestStep{
+			{
+				Config: config(512, external+route, `ip_address = "10.71.0.20"`, "", ""),
+				Check:  testAccCheckPortIP(t, "eth0", "10.71.0.20"),
+			},
+			{
+				Config: config(512, external+route, `ip_address = "10.71.0.20"`, `ip_address = "10.71.0.21"`,
+					floating("vm_id = ovirt_vm.vm.id\n nic_name = \"eth0\"")),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckPortIP(t, "eth0", "10.71.0.20"), testAccCheckPortIP(t, "eth1", "10.71.0.21"),
+					resource.TestCheckResourceAttrSet("ovirt_router.r", "external_ip_address"),
+					resource.TestCheckResourceAttr("ovirt_router.r", "snat", "true"),
+					resource.TestCheckResourceAttr("ovirt_router.r", "route.#", "1"),
+					resource.TestCheckResourceAttr("ovirt_router_interface.i", "ip_address", "10.71.0.1"),
+					testAccCheckFloatingIP(t, "eth0"),
+				),
+			},
+			{
+				// the memory restarts the VM, the engine must keep the address of eth0
+				Config: config(640, external+"snat = false", `ip_address = "10.71.0.20"`, `ip_address = "10.71.0.30"`,
+					floating("vm_id = ovirt_vm.vm.id\n nic_name = \"eth1\"\n description = \"moved\"")),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckPortIP(t, "eth0", "10.71.0.20"), testAccCheckPortIP(t, "eth1", "10.71.0.30"),
+					resource.TestCheckResourceAttr("ovirt_router.r", "snat", "false"),
+					resource.TestCheckResourceAttr("ovirt_router.r", "route.#", "0"),
+					testAccCheckFloatingIP(t, "eth1"),
+				),
+			},
+			{ResourceName: "ovirt_router.r", ImportState: true, ImportStateVerify: true},
+			{ResourceName: "ovirt_router_interface.i", ImportState: true, ImportStateVerify: true},
+			{ResourceName: "ovirt_floating_ip.f", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"vm_id", "nic_name"}},
+			{
+				Config: config(640, external, "", "", floating("")),
+				Check:  testAccCheckFloatingIP(t, ""),
+			},
+			{
+				Config: config(640, external+"external_ip_address = \"192.0.2.77\"", "", "", floating("")),
+				Check:  resource.TestCheckResourceAttr("ovirt_router.r", "external_ip_address", "192.0.2.77"),
+			},
+			{
+				Config: config(640, "", "", "", ""),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("ovirt_router.r", "external_network_id", ""),
+					resource.TestCheckResourceAttr("ovirt_router.r", "external_ip_address", ""),
+				),
+			},
+		},
+	})
+}
+
+func testAccPortOfNIC(t *testing.T, s *terraform.State, nic string) (*sdn.Port, error) {
+	backend, err := testAccOVNBackend(t)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := vmNICIDs(testAccProvider.Meta().(*ovirtsdk4.Connection), s.RootModule().Resources["ovirt_vm.vm"].Primary.ID)
+	if err != nil {
+		return nil, err
+	}
+	return backend.PortOfNIC(t.Context(), ids[nic])
+}
+
+func testAccCheckPortIP(t *testing.T, nic, ip string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		port, err := testAccPortOfNIC(t, s, nic)
+		if err != nil {
+			return err
+		}
+		if port.IP != ip {
+			return fmt.Errorf("%s has the address %s, want %s", nic, port.IP, ip)
+		}
+		return nil
+	}
+}
+
+// testAccCheckFloatingIP takes the vNIC that has the address, or none.
+func testAccCheckFloatingIP(t *testing.T, nic string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		backend, err := testAccOVNBackend(t)
+		if err != nil {
+			return err
+		}
+		floatingIP, err := backend.FloatingIP(t.Context(), s.RootModule().Resources["ovirt_floating_ip.f"].Primary.ID)
+		if err != nil {
+			return err
+		}
+		want := ""
+		if nic != "" {
+			port, err := testAccPortOfNIC(t, s, nic)
+			if err != nil {
+				return err
+			}
+			want = port.ID
+		}
+		if floatingIP.PortID != want {
+			return fmt.Errorf("the port %q has the floating IP, want %q", floatingIP.PortID, want)
 		}
 		return nil
 	}

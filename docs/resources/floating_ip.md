@@ -1,0 +1,42 @@
+# ovirt\_floating\_ip
+
+Manages an address of an external network. It can be given to a vNIC of a VM in a network behind a [router](router.md).
+
+Needs `legacy_network = false` in the [provider configuration](../index.md#legacy_network). For an address that is given to a
+vNIC, the network provider needs a gateway chassis: `ovn-gateway-chassis` in the configuration of `ovirt-provider-ovn`.
+
+## Example Usage
+
+```hcl
+resource "ovirt_floating_ip" "web" {
+  network_id = ovirt_router.r.external_network_id
+  vm_id      = ovirt_vm.web.id
+  nic_name   = "eth0"
+
+  depends_on = [ovirt_router_interface.app]
+}
+```
+
+`depends_on` is necessary: the network of the vNIC has to be connected to the router first, and it cannot be disconnected while
+the vNIC has the address.
+
+## Argument Reference
+
+* `network_id` - (Required) The ID of the external `ovirt_network`, the same as `external_network_id` of the router. Changing this creates a new address.
+* `ip_address` - (Optional) The address, any free one of the network if not set. Changing this creates a new address.
+* `description` - (Optional) A description of the address.
+* `vm_id` - (Optional) The ID of the VM that gets the address. Without it, the address is only reserved.
+* `nic_name` - (Optional) The name of the vNIC of the VM. Required with `vm_id`.
+
+## Attributes Reference
+
+* `id` - The ID of the floating IP
+* `network_provider_id` - The ID of the network provider in the engine
+
+## Import
+
+```
+$ terraform import ovirt_floating_ip.web <id>
+```
+
+The VM is not known after an import. The next apply sets it, that does not interrupt connections.

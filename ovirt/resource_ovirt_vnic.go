@@ -22,16 +22,17 @@ func resourceOvirtVnic(c *providerContext) *schema.Resource {
 		UpdateWithoutTimeout: withContext(c.resourceOvirtVnicUpdate),
 		Delete:               resourceOvirtVnicDelete,
 		CustomizeDiff: func(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
-			if c.networks.legacy && d.Get("security_group_ids").(*schema.Set).Len() > 0 {
-				return legacyNetworkError("security_group_ids")
+			if !c.networks.legacy {
+				return nil
 			}
-			return nil
+			return checkLegacyPortSettings(vnicPortSettings(d.Get), "")
 		},
 		Importer: &schema.ResourceImporter{
 			State: schema.ImportStatePassthrough,
 		},
 		Schema: map[string]*schema.Schema{
 			"security_group_ids": nicSecurityGroupsSchema(),
+			"ip_address":         nicIPAddressSchema(),
 			"vm_id": {
 				Type:     schema.TypeString,
 				Required: true,
@@ -51,21 +52,25 @@ func resourceOvirtVnic(c *providerContext) *schema.Resource {
 	}
 }
 
+func vnicPortSettings(get func(string) interface{}) portSettings {
+	return portSettings{expandSortedSet(get("security_group_ids")), get("ip_address").(string)}
+}
+
 func (c *providerContext) resourceOvirtVnicCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 	vmService := conn.SystemService().
 		VmsService().
 		VmService(d.Get("vm_id").(string))
 
-	groups := expandStringSet(d, "security_group_ids")
+	settings := vnicPortSettings(d.Get)
 	builder := ovirtsdk4.NewNicBuilder().
 		Name(d.Get("name").(string)).
 		VnicProfile(
 			ovirtsdk4.NewVnicProfileBuilder().
 				Id(d.Get("vnic_profile_id").(string)).
 				MustBuild())
-	if len(groups) > 0 {
-		// a running VM must not be connected before the groups are set
+	if !settings.empty() {
+		// a running VM must not be connected before the port is there
 		builder.Plugged(false)
 	}
 	addVnicResp, err := vmService.NicsService().Add().Nic(builder.MustBuild()).Send()
@@ -79,8 +84,8 @@ func (c *providerContext) resourceOvirtVnicCreate(ctx context.Context, d *schema
 
 	// The vnic could not be fetched via the vnic ID alone.
 	d.SetId(d.Get("vm_id").(string) + ":" + vnic.MustId())
-	if len(groups) > 0 {
-		if err := c.setNICSecurityGroups(ctx, conn, d.Get("vm_id").(string), vnic.MustId(), groups); err != nil {
+	if !settings.empty() {
+		if err := c.updateNICPort(ctx, conn, d.Get("vm_id").(string), vnic.MustId(), portSettings{}, settings); err != nil {
 			return err
 		}
 		if _, err := vmService.NicsService().NicService(vnic.MustId()).Activate().Send(); err != nil {
@@ -117,14 +122,16 @@ func (c *providerContext) resourceOvirtVnicRead(ctx context.Context, d *schema.R
 	d.Set("name", getVnicResp.MustNic().MustName())
 	profileID := getVnicResp.MustNic().MustVnicProfile().MustId()
 	d.Set("vnic_profile_id", profileID)
-	if c.networks.legacy || len(expandStringSet(d, "security_group_ids")) == 0 {
+	configured := vnicPortSettings(d.Get)
+	if c.networks.legacy || configured.empty() {
 		return nil
 	}
-	groups, err := c.nicSecurityGroups(ctx, conn, profileID, vnicID)
+	actual, err := c.readNICPort(ctx, conn, profileID, vnicID, configured)
 	if err != nil {
 		return err
 	}
-	return d.Set("security_group_ids", groups)
+	d.Set("ip_address", actual.ip)
+	return d.Set("security_group_ids", actual.groups)
 }
 
 func (c *providerContext) resourceOvirtVnicUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
@@ -133,7 +140,8 @@ func (c *providerContext) resourceOvirtVnicUpdate(ctx context.Context, d *schema
 	if err != nil {
 		return err
 	}
-	if err := c.setNICSecurityGroups(ctx, meta.(*ovirtsdk4.Connection), parts[0], parts[1], expandStringSet(d, "security_group_ids")); err != nil {
+	before := vnicPortSettings(func(key string) interface{} { old, _ := d.GetChange(key); return old })
+	if err := c.updateNICPort(ctx, meta.(*ovirtsdk4.Connection), parts[0], parts[1], before, vnicPortSettings(d.Get)); err != nil {
 		return err
 	}
 	d.Partial(false)

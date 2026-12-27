@@ -277,6 +277,38 @@ func (c *providerContext) ovnNetwork(ctx context.Context, conn *ovirtsdk4.Connec
 	return backend, providerID, &networks[0], nil
 }
 
+// ovnNetworkByID is ovnNetwork for the ID in the engine.
+func (c *providerContext) ovnNetworkByID(ctx context.Context, conn *ovirtsdk4.Connection, id string) (sdn.Backend, string, *sdn.Network, error) {
+	resp, err := conn.SystemService().NetworksService().NetworkService(id).Get().Send()
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("network %s: %w", id, err)
+	}
+	return c.ovnNetwork(ctx, conn, resp.MustNetwork())
+}
+
+// engineNetworkID is the way back. A network can be in several data centers, then it
+// prefers the current ID. It is empty if the engine does not know the network.
+func engineNetworkID(ctx context.Context, conn *ovirtsdk4.Connection, backend sdn.Backend, providerID, ovnID, current string) (string, error) {
+	network, err := backend.Network(ctx, ovnID)
+	if err != nil {
+		return "", err
+	}
+	resp, err := conn.SystemService().NetworksService().List().Send()
+	if err != nil {
+		return "", err
+	}
+	found := ""
+	for _, candidate := range resp.MustNetworks().Slice() {
+		if candidate.MustName() != network.Name || externalProviderID(candidate) != providerID {
+			continue
+		}
+		if id := candidate.MustId(); found == "" || id == current {
+			found = id
+		}
+	}
+	return found, nil
+}
+
 // updateNetworkClusters attaches the network to the added clusters and detaches it
 // from the removed ones. Other clusters are not touched: the engine attaches OVN
 // networks to clusters by itself.

@@ -41,6 +41,11 @@ func TestLegacyNetwork(t *testing.T) {
 		"VM with groups":      {"ovirt_vm", vm(map[string]interface{}{"security_group_ids": []interface{}{"g"}}), true},
 		"subnet":              {"ovirt_subnet", map[string]interface{}{"network_id": "n", "name": "s", "cidr": "10.0.0.0/24"}, true},
 		"security group":      {"ovirt_security_group", map[string]interface{}{"name": "g"}, true},
+		"vNIC with address":   {"ovirt_vnic", with(vnic, "ip_address", "10.0.0.9"), true},
+		"VM with address":     {"ovirt_vm", vm(map[string]interface{}{"ip_address": "10.0.0.9"}), true},
+		"router":              {"ovirt_router", map[string]interface{}{"name": "r", "external_network_id": "n"}, true},
+		"router interface":    {"ovirt_router_interface", map[string]interface{}{"router_id": "r", "subnet_id": "s"}, true},
+		"floating IP":         {"ovirt_floating_ip", map[string]interface{}{"network_id": "n"}, true},
 		"rule":                {"ovirt_security_group_rule", map[string]interface{}{"security_group_id": "g", "direction": "ingress"}, true},
 	} {
 		t.Run(name, func(t *testing.T) {

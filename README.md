@@ -57,6 +57,9 @@ $ make testacc                              # all of them
 $ make testacc CLI=tofu RUN='^TestAccOvirtTag'
 ```
 
+The tests of OVN networks need `OVIRT_TEST_OVN=1`, an engine with `ovirt-provider-ovn` whose ports the tests can reach, and a
+gateway chassis for floating IPs (`ovn-gateway-chassis` in the configuration of `ovirt-provider-ovn`).
+
 Three tests are skipped unless there is something for them to add to the engine: `OVIRT_TEST_NFS` (`<address>:/<path>` of an
 empty export), `OVIRT_TEST_HOST_ADDRESS` with `OVIRT_TEST_HOST_PASSWORD`, `OVIRT_TEST_USER` (`<name>@<authz>` of a directory user
 that is not in the engine).
@@ -130,17 +133,20 @@ provider "ovirt" {
   * cafile - (Optional) Path to the oVirt engine CA certificate for TLS verification
   * ca_bundle - (Optional) The oVirt engine CA certificate for TLS verification as a string input
   * insecure - (Optional) Disables TLS certificate verification
-  * legacy_network - (Optional) `false` adds OVN networks, subnets and security groups, see [docs](docs/index.md#legacy_network). Default is `true`
+  * legacy_network - (Optional) `false` adds OVN networks, subnets, routers, floating IPs and security groups, see [docs](docs/index.md#legacy_network). Default is `true`
 * Resources
   * ovirt_affinity_group
   * ovirt_cluster
   * ovirt_datacenter
   * ovirt_disk
   * ovirt_disk_attachment
+  * ovirt_floating_ip
   * ovirt_host
   * ovirt_image_transfer
   * ovirt_mac_pool
   * ovirt_network
+  * ovirt_router
+  * ovirt_router_interface
   * ovirt_security_group
   * ovirt_security_group_rule
   * ovirt_snapshot

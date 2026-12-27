@@ -69,6 +69,43 @@ type Port struct {
 	Name             string
 	MAC              string
 	SecurityGroupIDs []string
+	// IP is empty in a request for any free address.
+	IP string
+}
+
+// Router connects subnets with each other and with an external network.
+type Router struct {
+	ID          string
+	Name        string
+	Description string
+	// ExternalNetworkID is empty without an external gateway.
+	ExternalNetworkID string
+	// ExternalIP is empty in a request for the current or any free address.
+	ExternalIP string
+	// SNAT hides the addresses of the subnets behind ExternalIP.
+	SNAT   bool
+	Routes []Route
+}
+
+type Route struct {
+	CIDR, NextHop string
+}
+
+// RouterInterface is a router as the gateway of a subnet.
+type RouterInterface struct {
+	RouterID, SubnetID string
+	IP                 string
+}
+
+// FloatingIP is an address of an external network for a port in another one.
+type FloatingIP struct {
+	ID          string
+	NetworkID   string
+	Description string
+	// IP is empty in a request for any free address.
+	IP string
+	// PortID is empty while nothing has the address.
+	PortID string
 }
 
 // Backend is the API of a network provider. Create and Update methods return the
@@ -102,4 +139,21 @@ type Backend interface {
 	CreatePort(ctx context.Context, port Port) (*Port, error)
 	// SetPortSecurityGroups replaces the groups, none stands for the default group.
 	SetPortSecurityGroups(ctx context.Context, id string, groupIDs []string) (*Port, error)
+	// SetPortIP fixes the address, an empty one stands for any free address.
+	SetPortIP(ctx context.Context, id, ip string) (*Port, error)
+
+	Router(ctx context.Context, id string) (*Router, error)
+	CreateRouter(ctx context.Context, router Router) (*Router, error)
+	UpdateRouter(ctx context.Context, router Router) (*Router, error)
+	DeleteRouter(ctx context.Context, id string) error
+
+	RouterInterface(ctx context.Context, routerID, subnetID string) (*RouterInterface, error)
+	AddRouterInterface(ctx context.Context, routerID, subnetID string) (*RouterInterface, error)
+	RemoveRouterInterface(ctx context.Context, routerID, subnetID string) error
+
+	FloatingIP(ctx context.Context, id string) (*FloatingIP, error)
+	CreateFloatingIP(ctx context.Context, floatingIP FloatingIP) (*FloatingIP, error)
+	// UpdateFloatingIP can change the description and the port.
+	UpdateFloatingIP(ctx context.Context, floatingIP FloatingIP) (*FloatingIP, error)
+	DeleteFloatingIP(ctx context.Context, id string) error
 }

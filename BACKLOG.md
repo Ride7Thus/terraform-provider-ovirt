@@ -86,9 +86,9 @@ ovirt-provider-ovn behind it is temporary and is to be replaced by an own API, w
 |---|---|---|
 | OVN-1 | written | Networks (`ovn` of `ovirt_network`), `ovirt_subnet`, attachment to clusters |
 | OVN-2 | written | `ovirt_security_group`, `ovirt_security_group_rule`, groups of vNICs and of vNIC profiles |
-| OVN-3 | open | Fixed IP addresses of vNICs |
-| OVN-4 | open | `ovirt_router` with interfaces, routes and an external gateway |
-| OVN-5 | open | `ovirt_floating_ip`, given to a vNIC |
+| OVN-3 | written | Fixed IP addresses of vNICs |
+| OVN-4 | written | `ovirt_router` with interfaces, routes and an external gateway |
+| OVN-5 | written | `ovirt_floating_ip`, given to a vNIC |
 | OVN-6 | open | Load balancer with listeners, pools, members and health monitors |
 | OVN-7 | open | Data sources of the objects above and of the network providers |
 | OVN-8 | open | Default network provider of `ovirt_cluster` |

@@ -196,3 +196,112 @@ func TestUpdates(t *testing.T) {
 		}
 	}
 }
+
+func TestPortIP(t *testing.T) {
+	port := `{"id":"p1","network_id":"n1","device_id":"nic1","device_owner":"oVirt","fixed_ips":[{"subnet_id":"s1","ip_address":"10.0.0.9"}]}`
+	backend, requests := fakeAPI(t, map[string]string{
+		"POST /v2.0/ports":   `{"port":` + port + `}`,
+		"PUT /v2.0/ports/p1": `{"port":` + port + `}`,
+	})
+	created, err := backend.CreatePort(t.Context(), Port{NetworkID: "n1", NICID: "nic1", IP: "10.0.0.9"})
+	if err != nil || created.IP != "10.0.0.9" {
+		t.Fatalf("got %+v, %v", created, err)
+	}
+	for _, ip := range []string{"10.0.0.9", ""} {
+		if _, err := backend.SetPortIP(t.Context(), "p1", ip); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixed := []any{map[string]any{"ip_address": "10.0.0.9"}}
+	for i, want := range [][]any{fixed, fixed, {}} {
+		if got := requests()[i].Body["port"].(map[string]any)["fixed_ips"]; !reflect.DeepEqual(got, any(want)) {
+			t.Errorf("request %d has the addresses %v, want %v", i, got, want)
+		}
+	}
+}
+
+func TestRouter(t *testing.T) {
+	reply := `{"router":{"id":"r1","name":"r","description":"","routes":[{"destination":"10.9.0.0/16","nexthop":"10.0.0.7"}],
+		"external_gateway_info":{"network_id":"ext","enable_snat":true,"external_fixed_ips":[{"subnet_id":"s0","ip_address":"192.0.2.5"}]}}}`
+	backend, requests := fakeAPI(t, map[string]string{
+		"POST /v2.0/routers":   reply,
+		"PUT /v2.0/routers/r1": `{"router":{"id":"r1","name":"r","external_gateway_info":null,"routes":[]}}`,
+	})
+	full := Router{ID: "r1", Name: "r", ExternalNetworkID: "ext", ExternalIP: "192.0.2.5", SNAT: true, Routes: []Route{{"10.9.0.0/16", "10.0.0.7"}}}
+	created, err := backend.CreateRouter(t.Context(), full)
+	if err != nil || !reflect.DeepEqual(*created, full) {
+		t.Fatalf("got %+v, %v", created, err)
+	}
+	updated, err := backend.UpdateRouter(t.Context(), Router{ID: "r1", Name: "r"})
+	if err != nil || !reflect.DeepEqual(*updated, Router{ID: "r1", Name: "r"}) {
+		t.Fatalf("got %+v, %v", updated, err)
+	}
+	want := []map[string]any{
+		{"name": "r", "description": "", "routes": []any{map[string]any{"destination": "10.9.0.0/16", "nexthop": "10.0.0.7"}},
+			"external_gateway_info": map[string]any{"network_id": "ext", "enable_snat": true, "external_fixed_ips": []any{map[string]any{"ip_address": "192.0.2.5"}}}},
+		// null and an empty list remove the gateway and the routes
+		{"name": "r", "description": "", "routes": []any{}, "external_gateway_info": nil},
+	}
+	for i, r := range requests() {
+		if !reflect.DeepEqual(r.Body["router"], any(want[i])) {
+			t.Errorf("request %d is %v, want %v", i, r.Body["router"], want[i])
+		}
+	}
+}
+
+func TestRouterInterface(t *testing.T) {
+	backend, requests := fakeAPI(t, map[string]string{
+		"GET /v2.0/ports": `{"ports":[
+			{"id":"p0","device_id":"r1","device_owner":"network:router_gateway","fixed_ips":[{"subnet_id":"s0","ip_address":"192.0.2.5"}]},
+			{"id":"p1","device_id":"r1","device_owner":"network:router_interface","fixed_ips":[{"subnet_id":"s1","ip_address":"10.0.0.1"}]}]}`,
+		"PUT /v2.0/routers/r1/add_router_interface":    `{"id":"r1","subnet_id":"s1"}`,
+		"PUT /v2.0/routers/r1/remove_router_interface": `{"id":"r1","subnet_id":"s1"}`,
+	})
+	added, err := backend.AddRouterInterface(t.Context(), "r1", "s1")
+	if err != nil || *added != (RouterInterface{"r1", "s1", "10.0.0.1"}) {
+		t.Fatalf("got %+v, %v", added, err)
+	}
+	if err := backend.RemoveRouterInterface(t.Context(), "r1", "s1"); err != nil {
+		t.Fatal(err)
+	}
+	// the gateway is not an interface
+	if err := backend.RemoveRouterInterface(t.Context(), "r1", "s0"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("got %v", err)
+	}
+	puts := 0
+	for _, r := range requests() {
+		if r.Method == http.MethodPut {
+			puts++
+			if !reflect.DeepEqual(r.Body, map[string]any{"subnet_id": "s1"}) {
+				t.Errorf("got %v", r.Body)
+			}
+		}
+	}
+	if puts != 2 {
+		t.Errorf("%d changes, want 2", puts)
+	}
+}
+
+func TestFloatingIP(t *testing.T) {
+	backend, requests := fakeAPI(t, map[string]string{
+		"POST /v2.0/floatingips":   `{"floatingip":{"id":"f1","floating_network_id":"ext","floating_ip_address":"192.0.2.9","port_id":"p1","description":""}}`,
+		"PUT /v2.0/floatingips/f1": `{"floatingip":{"id":"f1","floating_network_id":"ext","floating_ip_address":"192.0.2.9","port_id":null,"description":""}}`,
+	})
+	created, err := backend.CreateFloatingIP(t.Context(), FloatingIP{NetworkID: "ext", PortID: "p1"})
+	if err != nil || *created != (FloatingIP{ID: "f1", NetworkID: "ext", IP: "192.0.2.9", PortID: "p1"}) {
+		t.Fatalf("got %+v, %v", created, err)
+	}
+	updated, err := backend.UpdateFloatingIP(t.Context(), FloatingIP{ID: "f1"})
+	if err != nil || updated.PortID != "" {
+		t.Fatalf("got %+v, %v", updated, err)
+	}
+	want := []map[string]any{
+		{"floating_network_id": "ext", "port_id": "p1", "description": ""},
+		{"port_id": nil, "description": ""},
+	}
+	for i, r := range requests() {
+		if !reflect.DeepEqual(r.Body["floatingip"], any(want[i])) {
+			t.Errorf("request %d is %v, want %v", i, r.Body["floatingip"], want[i])
+		}
+	}
+}

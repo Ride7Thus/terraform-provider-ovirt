@@ -41,7 +41,7 @@ func resourceOvirtVM(c *providerContext) *schema.Resource {
 		CreateWithoutTimeout: withContext(c.resourceOvirtVMCreate),
 		ReadWithoutTimeout:   withContext(c.resourceOvirtVMRead),
 		UpdateWithoutTimeout: withContext(c.resourceOvirtVMUpdate),
-		CustomizeDiff:        c.checkVMNICSecurityGroups,
+		CustomizeDiff:        c.checkVMNICPorts,
 		DeleteWithoutTimeout: withContext(resourceOvirtVMDelete),
 
 		Timeouts: &schema.ResourceTimeout{
@@ -209,6 +209,7 @@ func resourceOvirtVM(c *providerContext) *schema.Resource {
 							ForceNew: true,
 						},
 						"security_group_ids": nicSecurityGroupsSchema(),
+						"ip_address":         nicIPAddressSchema(),
 						"mac": {
 							Type:     schema.TypeString,
 							Required: false,
@@ -1016,7 +1017,7 @@ func (c *providerContext) resourceOvirtVMCreate(ctx context.Context, d *schema.R
 		if err != nil {
 			return err
 		}
-		if err := c.updateVMNICSecurityGroups(ctx, conn, d); err != nil {
+		if err := c.updateVMNICPorts(ctx, conn, d); err != nil {
 			return err
 		}
 	}
@@ -1355,7 +1356,7 @@ func (c *providerContext) resourceOvirtVMUpdate(ctx context.Context, d *schema.R
 		if err := renameNics(vmService, d); err != nil {
 			return err
 		}
-		if err := c.updateVMNICSecurityGroups(ctx, conn, d); err != nil {
+		if err := c.updateVMNICPorts(ctx, conn, d); err != nil {
 			return err
 		}
 	}
@@ -1451,7 +1452,7 @@ func (c *providerContext) resourceOvirtVMRead(ctx context.Context, d *schema.Res
 	if err := readOvirtVM(d, meta); err != nil {
 		return err
 	}
-	return c.readVMNICSecurityGroups(ctx, meta.(*ovirtsdk4.Connection), d)
+	return c.readVMNICPorts(ctx, meta.(*ovirtsdk4.Connection), d)
 }
 
 func readOvirtVM(d *schema.ResourceData, meta interface{}) error {
@@ -1629,8 +1630,10 @@ func mergeNics(configured []interface{}, actual []map[string]interface{}) []map[
 				nic[key] = matched[i][key]
 			}
 		}
-		if groups, ok := c.(map[string]interface{})["security_group_ids"]; ok {
-			nic["security_group_ids"] = groups
+		for _, key := range []string{"security_group_ids", "ip_address"} {
+			if value, ok := c.(map[string]interface{})[key]; ok {
+				nic[key] = value
+			}
 		}
 		result = append(result, nic)
 	}

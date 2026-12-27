@@ -3,7 +3,9 @@
 - Provider option `legacy_network`, `true` by default: nothing changes. `false` adds the functions of ovirt-provider-ovn,
   see [docs](docs/index.md#legacy_network):
   - `ovirt_network`: block `ovn` for OVN networks
-  - New resources `ovirt_subnet`, `ovirt_security_group` and `ovirt_security_group_rule`
+  - New resources `ovirt_subnet`, `ovirt_security_group`, `ovirt_security_group_rule`, `ovirt_router`,
+    `ovirt_router_interface` and `ovirt_floating_ip`
+  - `ip_address` of a single vNIC (`nics` of `ovirt_vm`, `ovirt_vnic`)
   - `security_group_ids` of a single vNIC (`nics` of `ovirt_vm`, `ovirt_vnic`) and of `ovirt_vnic_profile`
 - `ovirt_network`: `cluster_ids` attaches the network to clusters
 

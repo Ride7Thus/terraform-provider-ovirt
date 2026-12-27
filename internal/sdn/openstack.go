@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/gophercloud/gophercloud/v2"
 	"github.com/gophercloud/gophercloud/v2/openstack"
+	"github.com/gophercloud/gophercloud/v2/openstack/networking/v2/extensions/layer3/floatingips"
+	"github.com/gophercloud/gophercloud/v2/openstack/networking/v2/extensions/layer3/routers"
 	"github.com/gophercloud/gophercloud/v2/openstack/networking/v2/extensions/security/groups"
 	"github.com/gophercloud/gophercloud/v2/openstack/networking/v2/extensions/security/rules"
 	"github.com/gophercloud/gophercloud/v2/openstack/networking/v2/networks"
@@ -81,6 +84,14 @@ func (u update) ToSubnetUpdateMap() (map[string]any, error)     { return u.body.
 func (b body) ToSecGroupCreateMap() (map[string]any, error)     { return b.in("security_group") }
 func (u update) ToSecGroupUpdateMap() (map[string]any, error)   { return u.body.in("security_group") }
 func (b body) ToSecGroupRuleCreateMap() (map[string]any, error) { return b.in("security_group_rule") }
+func (b body) ToRouterCreateMap() (map[string]any, error)       { return b.in("router") }
+func (u update) ToRouterUpdateMap() (map[string]any, error)     { return u.body.in("router") }
+func (b body) ToRouterAddInterfaceMap() (map[string]any, error) { return b, nil }
+func (b body) ToRouterRemoveInterfaceMap() (map[string]any, error) {
+	return b, nil
+}
+func (b body) ToFloatingIPCreateMap() (map[string]any, error)   { return b.in("floatingip") }
+func (u update) ToFloatingIPUpdateMap() (map[string]any, error) { return u.body.in("floatingip") }
 
 // update is a body for the Update functions, which insist on a structure.
 type update struct{ body body }
@@ -346,6 +357,8 @@ func (o *openStack) DeleteSecurityGroupRule(ctx context.Context, id string) erro
 const (
 	// nicOwner is the owner the engine looks for, together with the ID of the vNIC.
 	nicOwner = "oVirt"
+	// interfaceOwner is the owner of the port of a router in a subnet.
+	interfaceOwner = "network:router_interface"
 	// defaultGroup is a name every API call takes instead of the ID.
 	defaultGroup = "default"
 )
@@ -358,11 +371,20 @@ type wirePort struct {
 	DeviceID       string   `json:"device_id"`
 	DeviceOwner    string   `json:"device_owner"`
 	SecurityGroups []string `json:"security_groups"`
+	FixedIPs       []wireIP `json:"fixed_ips"`
+}
+
+type wireIP struct {
+	SubnetID string `json:"subnet_id,omitempty"`
+	IP       string `json:"ip_address,omitempty"`
 }
 
 // port replaces the name of the default group, which ports have instead of its ID.
 func (o *openStack) port(ctx context.Context, w wirePort) (*Port, error) {
 	port := &Port{ID: w.ID, NetworkID: w.NetworkID, NICID: w.DeviceID, Name: w.Name, MAC: w.MAC}
+	if len(w.FixedIPs) > 0 {
+		port.IP = w.FixedIPs[0].IP
+	}
 	for _, id := range w.SecurityGroups {
 		if strings.EqualFold(id, defaultGroup) {
 			group, err := o.SecurityGroup(ctx, id)
@@ -384,8 +406,9 @@ func (o *openStack) extractPort(ctx context.Context, r extractor) (*Port, error)
 	return o.port(ctx, w)
 }
 
-func (o *openStack) PortOfNIC(ctx context.Context, nicID string) (*Port, error) {
-	pages, err := ports.List(o.network, ports.ListOpts{DeviceID: nicID}).AllPages(ctx)
+// devicePorts also filters here, the API may ignore the filter of the request.
+func (o *openStack) devicePorts(ctx context.Context, deviceID, owner string) ([]wirePort, error) {
+	pages, err := ports.List(o.network, ports.ListOpts{DeviceID: deviceID}).AllPages(ctx)
 	if err != nil {
 		return nil, translate(err)
 	}
@@ -393,12 +416,24 @@ func (o *openStack) PortOfNIC(ctx context.Context, nicID string) (*Port, error) 
 	if err := ports.ExtractPortsInto(pages, &found); err != nil {
 		return nil, err
 	}
-	for _, w := range found {
-		if w.DeviceID == nicID && w.DeviceOwner == nicOwner {
-			return o.port(ctx, w)
+	return slices.DeleteFunc(found, func(w wirePort) bool {
+		return w.DeviceID != deviceID || w.DeviceOwner != owner
+	}), nil
+}
+
+func (o *openStack) PortOfNIC(ctx context.Context, nicID string) (*Port, error) {
+	var found []wirePort
+	// ports of nothing would match an empty ID
+	if nicID != "" {
+		var err error
+		if found, err = o.devicePorts(ctx, nicID, nicOwner); err != nil {
+			return nil, err
 		}
 	}
-	return nil, fmt.Errorf("port of vNIC %s: %w", nicID, ErrNotFound)
+	if len(found) == 0 {
+		return nil, fmt.Errorf("port of vNIC %s: %w", nicID, ErrNotFound)
+	}
+	return o.port(ctx, found[0])
 }
 
 func (o *openStack) CreatePort(ctx context.Context, port Port) (*Port, error) {
@@ -413,6 +448,9 @@ func (o *openStack) CreatePort(ctx context.Context, port Port) (*Port, error) {
 	if len(port.SecurityGroupIDs) > 0 {
 		b["security_groups"] = port.SecurityGroupIDs
 	}
+	if port.IP != "" {
+		b["fixed_ips"] = []wireIP{{IP: port.IP}}
+	}
 	return o.extractPort(ctx, ports.Create(ctx, o.network, b))
 }
 
@@ -421,4 +459,159 @@ func (o *openStack) SetPortSecurityGroups(ctx context.Context, id string, groupI
 		groupIDs = []string{defaultGroup}
 	}
 	return o.extractPort(ctx, ports.Update(ctx, o.network, id, update{body{"security_groups": groupIDs}}))
+}
+
+func (o *openStack) SetPortIP(ctx context.Context, id, ip string) (*Port, error) {
+	fixed := []wireIP{}
+	if ip != "" {
+		fixed = append(fixed, wireIP{IP: ip})
+	}
+	return o.extractPort(ctx, ports.Update(ctx, o.network, id, update{body{"fixed_ips": fixed}}))
+}
+
+type wireRouter struct {
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Description string       `json:"description"`
+	Gateway     *wireGateway `json:"external_gateway_info"`
+	Routes      []wireRoute  `json:"routes"`
+}
+
+type wireGateway struct {
+	NetworkID string   `json:"network_id"`
+	SNAT      bool     `json:"enable_snat"`
+	FixedIPs  []wireIP `json:"external_fixed_ips,omitempty"`
+}
+
+type wireRoute struct {
+	CIDR    string `json:"destination"`
+	NextHop string `json:"nexthop"`
+}
+
+func extractRouter(r extractor) (*Router, error) {
+	var w wireRouter
+	if err := r.ExtractIntoStructPtr(&w, "router"); err != nil {
+		return nil, translate(err)
+	}
+	router := &Router{ID: w.ID, Name: w.Name, Description: w.Description}
+	if w.Gateway != nil {
+		router.ExternalNetworkID, router.SNAT = w.Gateway.NetworkID, w.Gateway.SNAT
+		if len(w.Gateway.FixedIPs) > 0 {
+			router.ExternalIP = w.Gateway.FixedIPs[0].IP
+		}
+	}
+	for _, route := range w.Routes {
+		router.Routes = append(router.Routes, Route(route))
+	}
+	return router, nil
+}
+
+// routerBody has all attributes: without the gateway or the routes an update would
+// leave them as they are.
+func routerBody(router Router) body {
+	routes := []wireRoute{}
+	for _, route := range router.Routes {
+		routes = append(routes, wireRoute(route))
+	}
+	b := body{"name": router.Name, "description": router.Description, "routes": routes, "external_gateway_info": nil}
+	if router.ExternalNetworkID != "" {
+		gateway := wireGateway{NetworkID: router.ExternalNetworkID, SNAT: router.SNAT}
+		if router.ExternalIP != "" {
+			gateway.FixedIPs = []wireIP{{IP: router.ExternalIP}}
+		}
+		b["external_gateway_info"] = gateway
+	}
+	return b
+}
+
+func (o *openStack) Router(ctx context.Context, id string) (*Router, error) {
+	return extractRouter(routers.Get(ctx, o.network, id))
+}
+
+func (o *openStack) CreateRouter(ctx context.Context, router Router) (*Router, error) {
+	return extractRouter(routers.Create(ctx, o.network, routerBody(router)))
+}
+
+func (o *openStack) UpdateRouter(ctx context.Context, router Router) (*Router, error) {
+	return extractRouter(routers.Update(ctx, o.network, router.ID, update{routerBody(router)}))
+}
+
+func (o *openStack) DeleteRouter(ctx context.Context, id string) error {
+	return translate(routers.Delete(ctx, o.network, id).ExtractErr())
+}
+
+func (o *openStack) RouterInterface(ctx context.Context, routerID, subnetID string) (*RouterInterface, error) {
+	found, err := o.devicePorts(ctx, routerID, interfaceOwner)
+	if err != nil {
+		return nil, err
+	}
+	for _, port := range found {
+		for _, ip := range port.FixedIPs {
+			if ip.SubnetID == subnetID {
+				return &RouterInterface{RouterID: routerID, SubnetID: subnetID, IP: ip.IP}, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("interface of router %s in subnet %s: %w", routerID, subnetID, ErrNotFound)
+}
+
+func (o *openStack) AddRouterInterface(ctx context.Context, routerID, subnetID string) (*RouterInterface, error) {
+	if err := routers.AddInterface(ctx, o.network, routerID, body{"subnet_id": subnetID}).Err; err != nil {
+		return nil, translate(err)
+	}
+	return o.RouterInterface(ctx, routerID, subnetID)
+}
+
+func (o *openStack) RemoveRouterInterface(ctx context.Context, routerID, subnetID string) error {
+	// a missing interface is a bad request for the API, not one that is not found
+	if _, err := o.RouterInterface(ctx, routerID, subnetID); err != nil {
+		return err
+	}
+	return translate(routers.RemoveInterface(ctx, o.network, routerID, body{"subnet_id": subnetID}).Err)
+}
+
+type wireFloatingIP struct {
+	ID          string  `json:"id"`
+	NetworkID   string  `json:"floating_network_id"`
+	Description string  `json:"description"`
+	IP          string  `json:"floating_ip_address"`
+	PortID      *string `json:"port_id"`
+}
+
+func extractFloatingIP(r extractor) (*FloatingIP, error) {
+	var w wireFloatingIP
+	if err := r.ExtractIntoStructPtr(&w, "floatingip"); err != nil {
+		return nil, translate(err)
+	}
+	return &FloatingIP{ID: w.ID, NetworkID: w.NetworkID, Description: w.Description, IP: w.IP, PortID: value(w.PortID)}, nil
+}
+
+// floatingIPBody has a port of null for none, without one an update would keep it.
+func floatingIPBody(floatingIP FloatingIP) body {
+	b := body{"description": floatingIP.Description, "port_id": nil}
+	if floatingIP.PortID != "" {
+		b["port_id"] = floatingIP.PortID
+	}
+	return b
+}
+
+func (o *openStack) FloatingIP(ctx context.Context, id string) (*FloatingIP, error) {
+	return extractFloatingIP(floatingips.Get(ctx, o.network, id))
+}
+
+func (o *openStack) CreateFloatingIP(ctx context.Context, floatingIP FloatingIP) (*FloatingIP, error) {
+	b := floatingIPBody(floatingIP)
+	b["floating_network_id"] = floatingIP.NetworkID
+	if floatingIP.IP != "" {
+		b["floating_ip_address"] = floatingIP.IP
+	}
+	return extractFloatingIP(floatingips.Create(ctx, o.network, b))
+}
+
+func (o *openStack) UpdateFloatingIP(ctx context.Context, floatingIP FloatingIP) (*FloatingIP, error) {
+	return extractFloatingIP(floatingips.Update(ctx, o.network, floatingIP.ID, update{floatingIPBody(floatingIP)}))
+}
+
+func (o *openStack) DeleteFloatingIP(ctx context.Context, id string) error {
+	return translate(floatingips.Delete(ctx, o.network, id).ExtractErr())
 }
