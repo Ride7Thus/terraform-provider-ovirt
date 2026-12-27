@@ -84,8 +84,8 @@ func resourceOvirtDataCenterUpdate(d *schema.ResourceData, meta interface{}) err
 		datacenterBuilder.Name(d.Get("name").(string))
 	}
 
-	if description, ok := d.GetOk("description"); ok && d.HasChange("description") {
-		datacenterBuilder.Description(description.(string))
+	if d.HasChange("description") {
+		datacenterBuilder.Description(d.Get("description").(string))
 	}
 
 	if d.HasChange("local") {

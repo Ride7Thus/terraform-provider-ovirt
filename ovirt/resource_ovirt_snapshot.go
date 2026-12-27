@@ -74,8 +74,7 @@ func resourceOvirtSnapshotCreate(d *schema.ResourceData, meta interface{}) error
 		Snapshot(builder.MustBuild()).
 		Send()
 	if err != nil {
-		log.Printf("[DEBUG] Error creating Snapshot for VM (%s): %s", vmID, err)
-		return nil
+		return fmt.Errorf("error creating Snapshot for VM (%s): %w", vmID, err)
 	}
 
 	snapshotID := resp.MustSnapshot().MustId()

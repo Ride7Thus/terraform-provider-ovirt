@@ -1,6 +1,7 @@
 package ovirt
 
 import (
+	"fmt"
 	"log"
 	"sort"
 
@@ -15,7 +16,7 @@ func resourceOvirtAffinityGroup() *schema.Resource {
 		Update: resourceOvirtAffinityGroupUpdate,
 		Delete: resourceOvirtAffinityGroupDelete,
 		Importer: &schema.ResourceImporter{
-			State: schema.ImportStatePassthrough,
+			State: importOvirtAffinityGroup,
 		},
 		Schema: map[string]*schema.Schema{
 			"name": {
@@ -175,6 +176,18 @@ func resourceOvirtAffinityGroupCreate(d *schema.ResourceData, meta interface{}) 
 	}
 
 	return resourceOvirtAffinityGroupRead(d, meta)
+}
+
+// importOvirtAffinityGroup takes <cluster id>:<affinity group id>, a group can only
+// be found in its cluster.
+func importOvirtAffinityGroup(d *schema.ResourceData, _ interface{}) ([]*schema.ResourceData, error) {
+	parts, err := parseResourceID(d.Id(), 2)
+	if err != nil {
+		return nil, fmt.Errorf("the ID to import is <cluster id>:<affinity group id>: %w", err)
+	}
+	d.Set("cluster_id", parts[0])
+	d.SetId(parts[1])
+	return []*schema.ResourceData{d}, nil
 }
 
 func resourceOvirtAffinityGroupRead(d *schema.ResourceData, meta interface{}) error {

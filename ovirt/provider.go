@@ -8,7 +8,11 @@
 package ovirt
 
 import (
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"fmt"
+	"os"
 	"sync"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -17,6 +21,45 @@ import (
 
 type providerContext struct {
 	semaphores *semaphoreProvider
+	// tlsConfig is for connections to ovirt-imageio, the SDK has its own
+	tlsConfig *tls.Config
+}
+
+func (c *providerContext) configure(d *schema.ResourceData) (interface{}, error) {
+	conn, err := ConfigureProvider(d)
+	if err != nil {
+		return nil, err
+	}
+	c.tlsConfig, err = newTLSConfig(
+		d.Get("insecure").(bool), d.Get("cafile").(string), d.Get("ca_bundle").(string))
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
+// newTLSConfig trusts the CAs of the system and the configured ones.
+func newTLSConfig(insecure bool, caFile, caBundle string) (*tls.Config, error) {
+	if insecure {
+		return &tls.Config{InsecureSkipVerify: true}, nil
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		pool = x509.NewCertPool()
+	}
+	if caFile != "" {
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read cafile: %w", err)
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("no certificate found in cafile %s", caFile)
+		}
+	}
+	if caBundle != "" && !pool.AppendCertsFromPEM([]byte(caBundle)) {
+		return nil, errors.New("no certificate found in ca_bundle")
+	}
+	return &tls.Config{RootCAs: pool}, nil
 }
 
 func ProviderContext() func() *schema.Provider {
@@ -80,7 +123,7 @@ func (c *providerContext) Provider() *schema.Provider {
 				Description: "Additional headers to be added to each API call",
 			},
 		},
-		ConfigureFunc: ConfigureProvider,
+		ConfigureFunc: c.configure,
 		ResourcesMap: map[string]*schema.Resource{
 			"ovirt_affinity_group":  resourceOvirtAffinityGroup(),
 			"ovirt_vm":              resourceOvirtVM(c),
@@ -98,7 +141,7 @@ func (c *providerContext) Provider() *schema.Provider {
 			"ovirt_cluster":         resourceOvirtCluster(),
 			"ovirt_mac_pool":        resourceOvirtMacPool(),
 			"ovirt_host":            resourceOvirtHost(),
-			"ovirt_image_transfer":  resourceOvirtImageTransfer(),
+			"ovirt_image_transfer":  resourceOvirtImageTransfer(c),
 		},
 		DataSourcesMap: map[string]*schema.Resource{
 			"ovirt_disks":          dataSourceOvirtDisks(),
@@ -164,18 +207,21 @@ func (s *semaphoreProvider) Lock(semName string, capacity uint) {
 		panic(fmt.Sprintf("Invalid semaphoreProvider capacity %d for sem %s", capacity, semName))
 	}
 	s.lock.Lock()
-	if _, ok := s.semaphores[semName]; !ok {
-		s.semaphores[semName] = make(chan struct{}, capacity)
+	sem, ok := s.semaphores[semName]
+	if !ok {
+		sem = make(chan struct{}, capacity)
+		s.semaphores[semName] = sem
 	}
 	s.lock.Unlock()
-	s.semaphores[semName] <- struct{}{}
+	sem <- struct{}{}
 }
 
 func (s *semaphoreProvider) Unlock(semName string) {
 	s.lock.Lock()
-	if _, ok := s.semaphores[semName]; !ok {
+	sem, ok := s.semaphores[semName]
+	s.lock.Unlock()
+	if !ok {
 		panic(fmt.Sprintf("semaphoreProvider unlock called before lock: %s", semName))
 	}
-	s.lock.Unlock()
-	<-s.semaphores[semName]
+	<-sem
 }

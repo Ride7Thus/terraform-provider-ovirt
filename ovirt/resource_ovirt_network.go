@@ -164,6 +164,10 @@ func resourceOvirtNetworkRead(d *schema.ResourceData, meta interface{}) error {
 	getNetworkResp, err := conn.SystemService().NetworksService().
 		NetworkService(d.Id()).Get().Send()
 	if err != nil {
+		if isNotFound(err) {
+			d.SetId("")
+			return nil
+		}
 		return err
 	}
 
@@ -204,7 +208,7 @@ func resourceOvirtNetworkDelete(d *schema.ResourceData, meta interface{}) error 
 
 	_, err := conn.SystemService().NetworksService().
 		NetworkService(d.Id()).Remove().Send()
-	if err != nil {
+	if err != nil && !isNotFound(err) {
 		return err
 	}
 	return nil

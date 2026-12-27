@@ -14,6 +14,9 @@ import (
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
+// rootTagID is the ID of the tag all others are under
+const rootTagID = "00000000-0000-0000-0000-000000000000"
+
 func resourceOvirtTag() *schema.Resource {
 	return &schema.Resource{
 		Create: resourceOvirtTagCreate,
@@ -176,12 +179,16 @@ func resourceOvirtTagRead(d *schema.ResourceData, meta interface{}) error {
 			d.SetId("")
 			return nil
 		}
+		return err
 	}
 	tag := getTagResp.MustTag()
 
 	d.Set("name", tag.MustName())
 	if parent, ok := tag.Parent(); ok {
-		d.Set("parent_id", parent.MustId())
+		// The engine puts a tag without a parent under the root one.
+		if parentID := parent.MustId(); parentID != rootTagID || d.Get("parent_id") != "" {
+			d.Set("parent_id", parentID)
+		}
 	}
 	if desc, ok := tag.Description(); ok {
 		d.Set("description", desc)
@@ -192,17 +199,14 @@ func resourceOvirtTagRead(d *schema.ResourceData, meta interface{}) error {
 		log.Printf("[DEBUG] Error searching VMs via Tag (%s): %s", tag.MustName(), err)
 		return err
 	}
-	if len(vmIDs) > 0 {
-		d.Set("vm_ids", vmIDs)
-	}
+	d.Set("vm_ids", vmIDs)
 
 	hostIDs, err := searchHostsByTag(systemService.HostsService(), tag.MustName())
 	if err != nil {
 		log.Printf("[DEBUG] Error searching Hosts via Tag (%s): %s", tag.MustName(), err)
+		return err
 	}
-	if len(hostIDs) > 0 {
-		d.Set("host_ids", hostIDs)
-	}
+	d.Set("host_ids", hostIDs)
 
 	return nil
 }

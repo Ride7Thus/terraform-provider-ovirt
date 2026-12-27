@@ -48,18 +48,21 @@ func resourceOvirtCluster() *schema.Resource {
 			"management_network_id": {
 				Type:        schema.TypeString,
 				Optional:    true,
+				Computed:    true,
 				ForceNew:    false,
 				Description: "Management network ID of the cluster to access cluster hosts",
 			},
 			"memory_policy_over_commit_percent": {
 				Type:        schema.TypeInt,
 				Optional:    true,
+				Computed:    true,
 				ForceNew:    false,
 				Description: "This indicates the maximum value of memory over committing",
 			},
 			"ballooning": {
 				Type:        schema.TypeBool,
 				Optional:    true,
+				Computed:    true,
 				ForceNew:    false,
 				Description: "Memory balloon is used to re-distribute / reclaim the host memory based on VM needs in a dynamic way",
 			},
@@ -73,12 +76,14 @@ func resourceOvirtCluster() *schema.Resource {
 			"gluster": {
 				Type:        schema.TypeBool,
 				Optional:    true,
+				Computed:    true,
 				ForceNew:    false,
 				Description: "hosts in this cluster will be used as Gluster Storage server nodes",
 			},
 			"threads_as_cores": {
 				Type:        schema.TypeBool,
 				Optional:    true,
+				Computed:    true,
 				ForceNew:    false,
 				Description: "the exposed host threads would be treated as cores which can be utilized by virtual machines",
 			},
@@ -104,6 +109,7 @@ func resourceOvirtCluster() *schema.Resource {
 			"compatibility_version": {
 				Type:        schema.TypeString,
 				Optional:    true,
+				Computed:    true,
 				ForceNew:    false,
 				Description: "The compatibility version of the cluster",
 			},
@@ -281,7 +287,9 @@ func resourceOvirtClusterUpdate(d *schema.ResourceData, meta interface{}) error 
 		attributeUpdate = true
 	}
 
-	if d.HasChange("memory_policy_over_commit_percent") {
+	// The engine checks the overcommit against ballooning and KSM of the request,
+	// not of the cluster, so they go together.
+	if d.HasChanges("memory_policy_over_commit_percent", "ballooning", "ksm") {
 		if percent, ok := d.GetOk("memory_policy_over_commit_percent"); ok {
 			paramCluster.MemoryPolicy(
 				ovirtsdk4.NewMemoryPolicyBuilder().
@@ -291,24 +299,11 @@ func resourceOvirtClusterUpdate(d *schema.ResourceData, meta interface{}) error 
 							MustBuild()).
 					MustBuild())
 		}
-		attributeUpdate = true
-	}
-
-	if d.HasChange("ballooning") {
-		if be, ok := d.GetOkExists("ballooning"); ok {
-			paramCluster.BallooningEnabled(be.(bool))
-		}
-		attributeUpdate = true
-	}
-
-	if d.HasChange("ksm") {
-		if be, ok := d.GetOkExists("ksm"); ok {
-			paramCluster.Ksm(
-				ovirtsdk4.NewKsmBuilder().
-					Enabled(be.(bool)).
-					MustBuild()).
-				MustBuild()
-		}
+		paramCluster.BallooningEnabled(d.Get("ballooning").(bool))
+		paramCluster.Ksm(
+			ovirtsdk4.NewKsmBuilder().
+				Enabled(d.Get("ksm").(bool)).
+				MustBuild())
 		attributeUpdate = true
 	}
 

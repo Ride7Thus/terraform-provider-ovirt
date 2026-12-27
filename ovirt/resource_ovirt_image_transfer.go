@@ -9,14 +9,11 @@ package ovirt
 import (
 	"bufio"
 	"context"
-	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"log"
-	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -30,9 +27,9 @@ import (
 
 const BufferSize = 50 * 1048576 // 50MiB
 
-func resourceOvirtImageTransfer() *schema.Resource {
+func resourceOvirtImageTransfer(c *providerContext) *schema.Resource {
 	return &schema.Resource{
-		Create: resourceOvirtImageTransferCreate,
+		Create: c.resourceOvirtImageTransferCreate,
 		Read:   resourceOvirtImageTransferRead,
 		Delete: resourceOvirtImageTransferDelete,
 		Importer: &schema.ResourceImporter{
@@ -80,63 +77,50 @@ func resourceOvirtImageTransfer() *schema.Resource {
 	}
 }
 
-func resourceOvirtImageTransferCreate(d *schema.ResourceData, meta interface{}) error {
+func (c *providerContext) resourceOvirtImageTransferCreate(d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
 	alias := d.Get("alias").(string)
-	sourceUrl := d.Get("source_url").(string)
-	domainId := d.Get("storage_domain_id").(string)
-	sparse := d.Get("sparse").(bool)
+	domainID := d.Get("storage_domain_id").(string)
 	correlationID := fmt.Sprintf("image_transfer_%s", alias)
 
-	uploadSize, qcowSize, sourceFile, format, err := PrepareForTransfer(sourceUrl)
+	image, err := openSourceImage(d.Get("source_url").(string))
 	if err != nil {
-		return fmt.Errorf("Failed preparing disk for transfer: %s", err)
+		return fmt.Errorf("failed preparing the image for transfer: %w", err)
 	}
+	defer image.Close()
 
-	diskBuilder := ovirtsdk4.NewDiskBuilder().
+	disk, err := ovirtsdk4.NewDiskBuilder().
 		Alias(alias).
-		Format(format).
-		ProvisionedSize(int64(qcowSize)).
-		InitialSize(int64(qcowSize)).
+		Description(d.Get("description").(string)).
+		Format(image.format).
+		ProvisionedSize(image.virtualSize).
+		InitialSize(image.virtualSize).
 		StorageDomainsOfAny(
 			ovirtsdk4.NewStorageDomainBuilder().
-				Id(domainId).
-				MustBuild())
-	diskBuilder.Sparse(sparse)
-	disk, err := diskBuilder.Build()
+				Id(domainID).
+				MustBuild()).
+		Sparse(d.Get("sparse").(bool)).
+		Build()
 	if err != nil {
 		return err
 	}
 
-	addDiskRequest := conn.SystemService().DisksService().Add().Disk(disk)
-	addDiskRequest.Query("correlation_id", correlationID)
-	addResp, err := addDiskRequest.Send()
+	addResp, err := conn.SystemService().DisksService().Add().Disk(disk).
+		Query("correlation_id", correlationID).
+		Send()
 	if err != nil {
-		alias, _ := disk.Alias()
-		log.Printf("[DEBUG] Error creating the Disk (%s)", alias)
+		return fmt.Errorf("failed to create the disk %s: %w", alias, err)
+	}
+	// From now on a failure leaves a tainted resource, so the disk is not lost.
+	d.SetId(addResp.MustDisk().MustId())
+
+	if err := waitForDiskOK(conn, d.Id(), d.Timeout(schema.TimeoutCreate)); err != nil {
 		return err
 	}
-	diskID := addResp.MustDisk().MustId()
 
-	// Wait for disk is ready
-	log.Printf("[DEBUG] Disk (%s) is created and wait for ready (status is OK)", diskID)
-
-	diskService := conn.SystemService().DisksService().DiskService(diskID)
-
-	for {
-		req, _ := diskService.Get().Send()
-		if req.MustDisk().MustStatus() == ovirtsdk4.DISKSTATUS_OK {
-			break
-		}
-		log.Print("waiting for disk to be OK")
-		time.Sleep(time.Second * 5)
-	}
-
-	log.Printf("starting a transfer for disk id: %s", diskID)
-
-	// initialize an image transfer
-	if _, err := UploadToDisk(conn, sourceFile, diskID, alias, uploadSize, correlationID); err != nil {
+	log.Printf("[DEBUG] Starting a transfer for disk %s", d.Id())
+	if err := c.uploadToDisk(conn, image, d.Id(), correlationID, d.Timeout(schema.TimeoutCreate)); err != nil {
 		return err
 	}
 
@@ -144,103 +128,109 @@ func resourceOvirtImageTransferCreate(d *schema.ResourceData, meta interface{}) 
 		// An empty list indicates all jobs are completed
 		Target:     []string{},
 		Refresh:    jobRefreshFunc(conn, correlationID),
-		Timeout:    d.Timeout(schema.TimeoutUpdate),
+		Timeout:    d.Timeout(schema.TimeoutCreate),
 		Delay:      10 * time.Second,
 		MinTimeout: 15 * time.Second,
 	}
-	_, err = jobFinishedConf.WaitForState()
-
-	for {
-		req, _ := diskService.Get().Send()
-
-		// the system may remove the disk if it find it not compatible
-		disk, ok := req.Disk()
-		if !ok {
-			return fmt.Errorf("the disk was removed, the upload is probably illegal")
-		}
-		if disk.MustStatus() == ovirtsdk4.DISKSTATUS_OK {
-			d.SetId(disk.MustId())
-			d.Set("disk_id", disk.MustId())
-			break
-		}
-		log.Printf("waiting for disk to be OK")
-		time.Sleep(time.Second * 5)
+	if _, err := jobFinishedConf.WaitForState(); err != nil {
+		return fmt.Errorf("failed to wait for the jobs of the upload to disk %s: %w", d.Id(), err)
+	}
+	if err := waitForDiskOK(conn, d.Id(), d.Timeout(schema.TimeoutCreate)); err != nil {
+		return err
 	}
 
-	return resourceOvirtDiskRead(d, meta)
+	return resourceOvirtImageTransferRead(d, meta)
 }
 
-// UploadToDisk reads a file and uploads its content to the ovirt disk.
-// Return value is an image transfer object, representing the transfer progress
-func UploadToDisk(conn *ovirtsdk4.Connection, sourceFile *os.File, diskID string, alias string, uploadSize int64, correlationID string) (*ovirtsdk4.ImageTransferService, error) {
-	defer sourceFile.Close()
-	imageTransfersService := conn.SystemService().ImageTransfersService()
-	image := ovirtsdk4.NewImageBuilder().Id(diskID).MustBuild()
-	log.Printf("the image to transfer: %s", alias)
-	transfer := ovirtsdk4.NewImageTransferBuilder().Image(image).MustBuild()
-	transferReq := imageTransfersService.Add().ImageTransfer(transfer)
-	transferReq.Query("correlation_id", correlationID)
-	transferRes, err := transferReq.Send()
-	if err != nil {
-		log.Printf("failed to initialize an image transfer for image (%v) : %s", transfer, err)
-		return nil, err
+// waitForDiskOK waits until the disk is usable. The engine removes the disk of a
+// failed upload, which is an error as well.
+func waitForDiskOK(conn *ovirtsdk4.Connection, diskID string, timeout time.Duration) error {
+	stateConf := &retry.StateChangeConf{
+		Pending:    []string{string(ovirtsdk4.DISKSTATUS_LOCKED)},
+		Target:     []string{string(ovirtsdk4.DISKSTATUS_OK)},
+		Refresh:    DiskStateRefreshFunc(conn, diskID),
+		Timeout:    timeout,
+		MinTimeout: 3 * time.Second,
 	}
-	transfer = transferRes.MustImageTransfer()
-	transferService := imageTransfersService.ImageTransferService(transfer.MustId())
-	for {
-		req, _ := transferService.Get().Send()
-		if req.MustImageTransfer().MustPhase() == ovirtsdk4.IMAGETRANSFERPHASE_TRANSFERRING {
-			break
+	if _, err := stateConf.WaitForState(); err != nil {
+		return fmt.Errorf("failed to wait for disk %s to become OK: %w", diskID, err)
+	}
+	return nil
+}
+
+// uploadToDisk uploads the image to the disk and finishes the transfer. If the
+// upload fails, the transfer is canceled.
+func (c *providerContext) uploadToDisk(conn *ovirtsdk4.Connection, image *sourceImage, diskID, correlationID string, timeout time.Duration) error {
+	transfersService := conn.SystemService().ImageTransfersService()
+	addResp, err := transfersService.Add().
+		ImageTransfer(ovirtsdk4.NewImageTransferBuilder().
+			Image(ovirtsdk4.NewImageBuilder().Id(diskID).MustBuild()).
+			MustBuild()).
+		Query("correlation_id", correlationID).
+		Send()
+	if err != nil {
+		return fmt.Errorf("failed to start an image transfer for disk %s: %w", diskID, err)
+	}
+	transferID := addResp.MustImageTransfer().MustId()
+	transferService := transfersService.ImageTransferService(transferID)
+
+	err = func() error {
+		transferringConf := &retry.StateChangeConf{
+			Pending:    []string{string(ovirtsdk4.IMAGETRANSFERPHASE_INITIALIZING)},
+			Target:     []string{string(ovirtsdk4.IMAGETRANSFERPHASE_TRANSFERRING)},
+			Refresh:    ImageTransferStateRefreshFunc(conn, transferID),
+			Timeout:    timeout,
+			MinTimeout: 3 * time.Second,
 		}
-		fmt.Println("waiting for transfer phase to reach transferring")
-		time.Sleep(time.Second * 5)
-	}
-	uploadUrl, err := detectUploadUrl(transfer)
-	if err != nil {
-		return nil, err
-	}
-	client := http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
-	urlReader := bufio.NewReaderSize(sourceFile, BufferSize)
-	putRequest, err := http.NewRequest(http.MethodPut, uploadUrl, urlReader)
-	putRequest.Header.Add("content-type", "application/octet-stream")
-	putRequest.ContentLength = uploadSize
-	if err != nil {
-		log.Printf("failed writing to create a PUT request %s", err)
-		return nil, err
-	}
-	response, err := client.Do(putRequest)
-	if response != nil {
-		defer func() {
-			_ = response.Body.Close()
-		}()
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		transfer, err := transferringConf.WaitForState()
+		if err != nil {
+			return fmt.Errorf("failed to wait for the start of image transfer %s: %w", transferID, err)
+		}
+		client := &http.Client{Transport: &http.Transport{TLSClientConfig: c.tlsConfig}}
+		defer client.CloseIdleConnections()
+		uploadURL, err := detectUploadURL(client, transfer.(*ovirtsdk4.ImageTransfer))
+		if err != nil {
+			return err
+		}
+		return putImage(client, uploadURL, image)
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	if err != nil {
-		log.Printf("Failed to upload disk image, aborting image transfer... (%v)", err)
-		cancelImageTransfer(transferService, correlationID, ctx)
-		return transferService, err
+		log.Printf("[WARN] Upload to disk %s failed, canceling the image transfer: %s", diskID, err)
+		cancelImageTransfer(ctx, transferService, correlationID)
+		return err
 	}
-	responseBody, err := ioutil.ReadAll(response.Body)
+	return finalizeImageTransfer(ctx, conn, transferService, diskID)
+}
+
+func putImage(client *http.Client, uploadURL string, image *sourceImage) error {
+	request, err := http.NewRequest(http.MethodPut, uploadURL, bufio.NewReaderSize(image.file, BufferSize))
 	if err != nil {
-		log.Printf("Failed to read response body from ImageIO API (%v)", err)
-		cancelImageTransfer(transferService, correlationID, ctx)
-		return transferService, fmt.Errorf("failed to read response from ImageIO API (%w)", err)
+		return err
+	}
+	request.Header.Add("content-type", "application/octet-stream")
+	request.ContentLength = image.size
+	response, err := client.Do(request)
+	if err != nil {
+		return fmt.Errorf("failed to upload the image: %w", err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(response.Body, 4096))
+	if err != nil {
+		return fmt.Errorf("failed to read the response of ovirt-imageio: %w", err)
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
-		cancelImageTransfer(transferService, correlationID, ctx)
-		log.Printf("Unexpected HTTP status code from ImageIO API: %d (%s)", response.StatusCode, responseBody)
+		return fmt.Errorf("ovirt-imageio refused the image: %s: %s", response.Status, body)
 	}
-
-	client.CloseIdleConnections()
-
-	return transferService, finalizeImageTransfer(conn, transferService, ctx, diskID)
+	return nil
 }
 
 func finalizeImageTransfer(
+	ctx context.Context,
 	conn *ovirtsdk4.Connection,
 	transferService *ovirtsdk4.ImageTransferService,
-	ctx context.Context,
 	diskID string,
 ) error {
 	if _, err := transferService.Finalize().Send(); err != nil {
@@ -287,9 +277,9 @@ func finalizeImageTransfer(
 }
 
 func cancelImageTransfer(
+	ctx context.Context,
 	transferService *ovirtsdk4.ImageTransferService,
 	correlationID string,
-	ctx context.Context,
 ) {
 	if _, e2 := transferService.Cancel().Query("correlation_id", correlationID).Send(); e2 != nil {
 		log.Printf("failed to cancel image upload (%v)", e2)
@@ -356,32 +346,43 @@ func waitForImageTransferState(
 	return nil
 }
 
-func detectUploadUrl(transfer *ovirtsdk4.ImageTransfer) (string, error) {
-	// hostUrl means a direct upload to an oVirt node
-	insecureClient := http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
-	hostUrl, err := url.Parse(transfer.MustTransferUrl())
-	if err == nil {
-		optionsReq, err := http.NewRequest(http.MethodOptions, hostUrl.String(), strings.NewReader(""))
-		res, err := insecureClient.Do(optionsReq)
-		if err == nil && res.StatusCode == 200 {
-			return hostUrl.String(), nil
-		}
-		log.Printf("OPTIONS call to %s failed with %v. Trying the proxy URL", hostUrl.String(), err)
-		// can't reach the host url, try the proxy.
-	}
+// detectUploadURL finds the endpoint of ovirt-imageio that answers: the one on the
+// host if it is reachable, otherwise the proxy on the engine.
+func detectUploadURL(client *http.Client, transfer *ovirtsdk4.ImageTransfer) (string, error) {
+	probe := *client
+	probe.Timeout = 30 * time.Second
 
-	proxyUrl, err := url.Parse(transfer.MustProxyUrl())
-	if err != nil {
-		log.Printf("failed to parse the proxy url (%s) : %s", transfer.MustProxyUrl(), err)
-		return "", err
+	var urls []string
+	if hostURL, ok := transfer.TransferUrl(); ok && hostURL != "" {
+		urls = append(urls, hostURL)
 	}
-	optionsReq, err := http.NewRequest(http.MethodOptions, proxyUrl.String(), strings.NewReader(""))
-	res, err := insecureClient.Do(optionsReq)
-	if err == nil && res.StatusCode == 200 {
-		return proxyUrl.String(), nil
+	if proxyURL, ok := transfer.ProxyUrl(); ok && proxyURL != "" {
+		urls = append(urls, proxyURL)
 	}
-	log.Printf("OPTIONS call to %s failed with  %v", proxyUrl.String(), err)
-	return "", err
+	var failures []error
+	for _, u := range urls {
+		err := func() error {
+			request, err := http.NewRequest(http.MethodOptions, u, nil)
+			if err != nil {
+				return err
+			}
+			response, err := probe.Do(request)
+			if err != nil {
+				return err
+			}
+			defer response.Body.Close()
+			if response.StatusCode != http.StatusOK {
+				return fmt.Errorf("OPTIONS %s: %s", request.URL.Host, response.Status)
+			}
+			return nil
+		}()
+		if err == nil {
+			return u, nil
+		}
+		log.Printf("[DEBUG] ovirt-imageio is not available: %s", err)
+		failures = append(failures, err)
+	}
+	return "", fmt.Errorf("no endpoint of ovirt-imageio is available: %w", errors.Join(failures...))
 }
 
 func resourceOvirtImageTransferRead(d *schema.ResourceData, meta interface{}) error {
@@ -389,6 +390,10 @@ func resourceOvirtImageTransferRead(d *schema.ResourceData, meta interface{}) er
 	getDiskResp, err := conn.SystemService().DisksService().
 		DiskService(d.Id()).Get().Send()
 	if err != nil {
+		if isNotFound(err) {
+			d.SetId("")
+			return nil
+		}
 		return err
 	}
 
@@ -397,9 +402,6 @@ func resourceOvirtImageTransferRead(d *schema.ResourceData, meta interface{}) er
 		d.SetId("")
 		return nil
 	}
-	d.Set("name", disk.MustAlias())
-	d.Set("size", disk.MustProvisionedSize()/int64(math.Pow(2, 30)))
-	d.Set("format", disk.MustFormat())
 	d.Set("disk_id", disk.MustId())
 
 	if sds, ok := disk.StorageDomains(); ok {
@@ -409,9 +411,6 @@ func resourceOvirtImageTransferRead(d *schema.ResourceData, meta interface{}) er
 	}
 	if alias, ok := disk.Alias(); ok {
 		d.Set("alias", alias)
-	}
-	if shareable, ok := disk.Shareable(); ok {
-		d.Set("shareable", shareable)
 	}
 	if sparse, ok := disk.Sparse(); ok {
 		d.Set("sparse", sparse)
@@ -461,76 +460,116 @@ func ImageTransferStateRefreshFunc(conn *ovirtsdk4.Connection, transferId string
 	}
 }
 
-func parseQcowSize(header []byte) (uint64, error) {
-	isQCOW := string(header[0:4]) == "QFI\xfb"
-	if !isQCOW {
-		return 0, fmt.Errorf("not a qcow header")
-	}
-	size := binary.BigEndian.Uint64(header[24:32])
-	return size, nil
-
+// sourceImage is a local file with the image to upload.
+type sourceImage struct {
+	file *os.File
+	// temporary files are removed on Close
+	temporary bool
+	size      int64
+	// virtualSize is the size of the disk for a guest
+	virtualSize int64
+	format      ovirtsdk4.DiskFormat
 }
 
-// PrepareForTransfer examine the source url, downloads the file locally if needed
-// and return the intended upload size, and format of the image, errors otherwise
-func PrepareForTransfer(sourceUrl string) (uploadSize int64, qcowSize uint64, sourceFile *os.File, diskFormat ovirtsdk4.DiskFormat, err error) {
-	var sFile *os.File
-	if strings.HasPrefix(sourceUrl, "file://") || strings.HasPrefix(sourceUrl, "/") {
-		// skip url download, its a local file
-		local, err := os.Open(sourceUrl)
-		if err != nil {
-			return 0, 0, nil, "", err
+func (i *sourceImage) Close() {
+	i.file.Close()
+	if i.temporary {
+		if err := os.Remove(i.file.Name()); err != nil {
+			log.Printf("[WARN] Failed to remove the downloaded image: %s", err)
 		}
-		sFile = local
+	}
+}
+
+// openSourceImage opens a local image, given as a path or a file:// URL, or
+// downloads a remote one.
+func openSourceImage(source string) (image *sourceImage, err error) {
+	image = &sourceImage{}
+	switch {
+	case strings.HasPrefix(source, "file://"):
+		u, err := url.Parse(source)
+		if err != nil {
+			return nil, err
+		}
+		image.file, err = os.Open(u.Path)
+		if err != nil {
+			return nil, err
+		}
+	case strings.HasPrefix(source, "/"):
+		if image.file, err = os.Open(source); err != nil {
+			return nil, err
+		}
+	default:
+		if image.file, err = downloadImage(source); err != nil {
+			return nil, err
+		}
+		image.temporary = true
+	}
+	if err := image.inspect(); err != nil {
+		image.Close()
+		return nil, err
+	}
+	return image, nil
+}
+
+func downloadImage(source string) (*os.File, error) {
+	resp, err := http.Get(source)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET %s: %s", source, resp.Status)
+	}
+	file, err := os.CreateTemp("", "*-ovirt-image.downloaded")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := io.Copy(file, resp.Body); err != nil {
+		file.Close()
+		os.Remove(file.Name())
+		return nil, fmt.Errorf("failed to download %s: %w", source, err)
+	}
+	return file, nil
+}
+
+// inspect detects the format and the sizes and rewinds the file.
+func (i *sourceImage) inspect() error {
+	info, err := i.file.Stat()
+	if err != nil {
+		return err
+	}
+	i.size = info.Size()
+	if i.size == 0 {
+		return errors.New("the image is empty")
+	}
+	header := make([]byte, qcowHeaderSize)
+	n, err := i.file.ReadAt(header, 0)
+	if err != nil && err != io.EOF {
+		return err
+	}
+	if virtualSize, ok := parseQcowSize(header[:n]); ok {
+		i.format = ovirtsdk4.DISKFORMAT_COW
+		i.virtualSize = virtualSize
 	} else {
-		resp, err := http.Get(sourceUrl)
-		if err != nil {
-			return 0, 0, nil, "", err
-		}
-		defer resp.Body.Close()
-
-		sFile, err = ioutil.TempFile("/tmp", "*-ovirt-image.downloaded")
-		io.Copy(sFile, resp.Body)
-
-		// reset cursor to prep for reads
-		_, err = sFile.Seek(0, 0)
-		if err != nil {
-			return 0, 0, nil, "", err
-		}
-
-		// remove it when done or cache? maybe --cache
-		// defer os.Remove(sFile.Name())
+		i.format = ovirtsdk4.DISKFORMAT_RAW
+		// a disk consists of whole sectors
+		i.virtualSize = (i.size + sectorSize - 1) / sectorSize * sectorSize
 	}
-	getFileInfo, err := sFile.Stat()
-	if err != nil {
-		log.Printf("the sourceUrl is unreachable %s", sourceUrl)
-		return 0, 0, nil, "", err
-	}
+	_, err = i.file.Seek(0, io.SeekStart)
+	return err
+}
 
-	// gather details about the file
-	uploadSize = getFileInfo.Size()
-	header := make([]byte, 32)
-	_, err = sFile.Read(header)
-	if err != nil {
-		return 0, 0, nil, "", err
-	}
-	// we already read 32 bytes - go back to the start of the stream.
-	_, err = sFile.Seek(0, 0)
-	if err != nil {
-		return 0, 0, nil, "", err
-	}
+const (
+	qcowHeaderSize = 32
+	sectorSize     = 512
+)
 
-	format := ovirtsdk4.DISKFORMAT_COW
-	qcowSize, err = parseQcowSize(header)
-	if err != nil {
-		format = ovirtsdk4.DISKFORMAT_RAW
+// parseQcowSize returns the virtual size from the header of a QCOW image.
+func parseQcowSize(header []byte) (int64, bool) {
+	if len(header) < qcowHeaderSize || string(header[0:4]) != "QFI\xfb" {
+		return 0, false
 	}
-	log.Printf("upload size is %v", qcowSize)
-
-	// provisioned size must be the virtual size of the QCOW image
-	// so must parse the virtual size from the disk. see the UI handling for that
-	// for block format, the initial size of disk == uploadSize
-	return uploadSize, qcowSize, sFile, format, nil
+	return int64(binary.BigEndian.Uint64(header[24:32])), true
 }
 
 func jobRefreshFunc(conn *ovirtsdk4.Connection, correlationID string) retry.StateRefreshFunc {

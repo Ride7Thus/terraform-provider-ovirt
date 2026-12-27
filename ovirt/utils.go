@@ -8,11 +8,13 @@ package ovirt
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func extractSemanticVerion(version string) (major, minor, patch string) {
@@ -79,4 +81,10 @@ func convInterfaceArrToStringArr(arr []interface{}) ([]string, error) {
 		}
 	}
 	return newArr, nil
+}
+
+// isNotFound tells that the engine does not have the object.
+func isNotFound(err error) bool {
+	var notFound *ovirtsdk4.NotFoundError
+	return errors.As(err, &notFound)
 }

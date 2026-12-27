@@ -156,19 +156,38 @@ resource "ovirt_vm" "my_vm_1" {
 
 The following arguments are supported:
 
-* `name` - (Required) A unique name for the VM. Changing this creates a new VM.
-* `cluster_id` - (Required) The ID of cluster the VM belongs to. Changing this creates a new VM.
+* `name` - (Required) A unique name for the VM. Changing this renames the VM.
+* `description` - (Optional) The description of the VM.
+* `comment` - (Optional) The comment of the VM.
+* `cluster_id` - (Required) The ID of cluster the VM belongs to. Changing this moves the VM to another cluster, if the engine allows it for the state the VM is in.
 * `auto_start` - (Optional) If the VM should be started automatically. Default is `true`. Changing this will cause the VM to stay in down state after creation.
 * `template_id` - (Optional) The ID of template the VM based on. Default is `00000000-0000-0000-0000-000000000000`. Changing this creates a new VM.
-* `memory` - (Optional) The amount of memory of the VM (in metabytes). Changing this creates a new VM.
-* `cores` - (Optional) The amount of cores. Default is `1`. Changing this creates a new VM.
-* `sockets` - (Optional) The amount of sockets. Default is `1`. Changing this creates a new VM.
-* `threads` - (Optional) The amount of threads. Default is `1`. Changing this creates a new VM.
+* `memory` - (Optional) The amount of memory of the VM (in megabytes). Changing this restarts the VM.
+* `maximum_memory` - (Optional) The limit for memory hot plug (in megabytes). A value less than `memory` is raised to it.
+* `cores` - (Optional) The amount of cores. Default is `1`. Changing this restarts the VM.
+* `sockets` - (Optional) The amount of sockets. Default is `1`. Changing this restarts the VM.
+* `threads` - (Optional) The amount of threads. Default is `1`. Changing this restarts the VM.
+* `hostcpu_passthrough` - (Optional) Pass the CPU of the host through to the VM. Default is `false`. Conflicts with `type` and `auto_pinning_policy`. Changing this restarts the VM.
+* `nics` - (Optional) The vNICs to create with the VM, in addition to those of the template. The nics structure is documented below.
+* `root_block_device` - (Optional) Parameters of the boot disk that comes from the template. The root_block_device structure is documented below.
 * `block_device` - (Optional) Configurations of bootable disk block device. The block_device structure is documented below. Changing this creates a new VM. You can specify at most one block_device.
 * `boot_devices` - (Optional) The boot devices for the vm (the enum supports cdrom, hd, or network).
 * `initialization` - (Optional) Configurations of initialization. The initialization structure is documented below. Changint this updates the VM's initialization. You can specify at most one initialization.
 * `auto_pinning_policy` - (Optional) The policy for automatically pinning the CPUs and NUMAs of the VM.
 * `hugepages` - (Optional) The hugepages size the VM should use. Default is disabled (no hugepages usage). The valid values are `2048` or `1048576`.
+
+A restart is a shutdown of the guest, the change and a start. A VM that is down is not started.
+
+The `nics` block supports:
+
+* `name` - (Required) The name of the vNIC. Changing this renames the vNIC.
+* `vnic_profile_id` - (Required) The ID of the vNIC profile. Changing this creates a new VM.
+* `mac` - (Optional) The MAC address. Changing this creates a new VM.
+
+The `root_block_device` block supports:
+
+* `size` - (Optional) The size of the disk (in gigabytes). It can only be extended, also in comparison to the disk of the template.
+* `disk_profile_id` - (Optional) The ID of the disk profile.
 
 The `block_device` block supports:
 
@@ -185,7 +204,7 @@ The `initialization` block supports:
 * `host_name` - (Optional) Set the hostname for the VM.
 * `timezone` - (Optional) Set the timezone for the VM.
 * `user_name` - (Optional) Set the user name for the VM.
-* `custom_scripit` - (Optional) Set the custom script for the VM.
+* `custom_script` - (Optional) Set the custom script for the VM.
 * `dns_servers` - (Optional) Set the dns server for the VM.
 * `dns_search` - (Optional) Set the dns server for the VM.
 * `nic_configuration` - (Optional) Configurations to initilize the vNICs in VM. The nic_configuration structure is documented below. 
@@ -206,6 +225,8 @@ In addition to all arguments above, the following attributes are exported:
 
 * `id` - The ID of oVirt VM
 * `status` - The detected status of oVirt VM
+* `nic` - The first vNIC of the VM: `device_id`, `name`, `vnic_profile_id` and `mac`
+* `root_block_device.0.disk_id` - The ID of the boot disk
 
 ## Import
 
