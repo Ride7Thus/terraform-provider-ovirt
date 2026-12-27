@@ -11,11 +11,11 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/id"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/validation"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func dataSourceOvirtVNicProfiles() *schema.Resource {
@@ -26,7 +26,7 @@ func dataSourceOvirtVNicProfiles() *schema.Resource {
 				Type:         schema.TypeString,
 				Optional:     true,
 				ForceNew:     true,
-				ValidateFunc: validation.ValidateRegexp,
+				ValidateFunc: validation.StringIsValidRegExp,
 			},
 			"network_id": {
 				Type:     schema.TypeString,
@@ -92,7 +92,7 @@ func dataSourceOvirtVNicProfilesRead(d *schema.ResourceData, meta interface{}) e
 	if len(s) == 0 {
 		return fmt.Errorf("your query returned no results, please change your search criteria and try again")
 	}
-	d.SetId(resource.UniqueId())
+	d.SetId(id.UniqueId())
 	err := d.Set("vnic_profiles", s)
 	return err
 }

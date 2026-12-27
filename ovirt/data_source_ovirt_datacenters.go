@@ -11,11 +11,11 @@ import (
 	"regexp"
 	"strconv"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/validation"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/id"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func dataSourceOvirtDataCenters() *schema.Resource {
@@ -27,7 +27,7 @@ func dataSourceOvirtDataCenters() *schema.Resource {
 				Type:         schema.TypeString,
 				Optional:     true,
 				ForceNew:     true,
-				ValidateFunc: validation.ValidateRegexp,
+				ValidateFunc: validation.StringIsValidRegExp,
 			},
 			// Computed
 			"datacenters": {
@@ -137,6 +137,6 @@ func dataCentersDescriptionAttributes(d *schema.ResourceData, dcs []*ovirtsdk4.D
 		}
 		s = append(s, mapping)
 	}
-	d.SetId(resource.UniqueId())
+	d.SetId(id.UniqueId())
 	return d.Set("datacenters", s)
 }

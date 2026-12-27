@@ -11,10 +11,10 @@ import (
 	"log"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/validation"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func resourceOvirtHost() *schema.Resource {
@@ -97,7 +97,7 @@ func resourceOvirtHostCreate(d *schema.ResourceData, meta interface{}) error {
 	// }
 
 	log.Printf("[DEBUG] Wait for Host (%s) status to become up", d.Id())
-	upStateConf := &resource.StateChangeConf{
+	upStateConf := &retry.StateChangeConf{
 		Target:     []string{string(ovirtsdk4.HOSTSTATUS_UP)},
 		Refresh:    HostStateRefreshFunc(conn, d.Id()),
 		Timeout:    d.Timeout(schema.TimeoutCreate),
@@ -204,7 +204,7 @@ func resourceOvirtHostDelete(d *schema.ResourceData, meta interface{}) error {
 			return err
 		}
 		log.Printf("[DEBUG] Wait for Host (%s) status to become maintenance", d.Id())
-		mtStateConf := &resource.StateChangeConf{
+		mtStateConf := &retry.StateChangeConf{
 			Target:     []string{string(ovirtsdk4.HOSTSTATUS_MAINTENANCE)},
 			Refresh:    HostStateRefreshFunc(conn, d.Id()),
 			Timeout:    d.Timeout(schema.TimeoutDelete),
@@ -218,7 +218,7 @@ func resourceOvirtHostDelete(d *schema.ResourceData, meta interface{}) error {
 		}
 	}
 
-	return resource.Retry(d.Timeout(schema.TimeoutDelete), func() *resource.RetryError {
+	return retry.Retry(d.Timeout(schema.TimeoutDelete), func() *retry.RetryError {
 		log.Printf("[DEBUG] Now to remove Host (%s)", d.Id())
 		_, err := hostService.Remove().Send()
 		if err != nil {
@@ -227,15 +227,15 @@ func resourceOvirtHostDelete(d *schema.ResourceData, meta interface{}) error {
 				log.Printf("[DEBUG] Host (%s) has been removed", d.Id())
 				return nil
 			}
-			return resource.RetryableError(fmt.Errorf("Error removing Host (%s): %s", d.Id(), err))
+			return retry.RetryableError(fmt.Errorf("Error removing Host (%s): %s", d.Id(), err))
 		}
-		return resource.RetryableError(fmt.Errorf("Host (%s) is still being removed", d.Id()))
+		return retry.RetryableError(fmt.Errorf("Host (%s) is still being removed", d.Id()))
 	})
 }
 
-// HostStateRefreshFunc returns a resource.StateRefreshFunc that is used to watch
+// HostStateRefreshFunc returns a retry.StateRefreshFunc that is used to watch
 // an oVirt Host.
-func HostStateRefreshFunc(conn *ovirtsdk4.Connection, hostID string) resource.StateRefreshFunc {
+func HostStateRefreshFunc(conn *ovirtsdk4.Connection, hostID string) retry.StateRefreshFunc {
 	return func() (interface{}, string, error) {
 		r, err := conn.SystemService().
 			HostsService().

@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/terraform"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func TestAccOvirtVM_basic(t *testing.T) {
@@ -19,9 +19,9 @@ func TestAccOvirtVM_basic(t *testing.T) {
 	templateID := "333c72d1-8fa9-4968-b892-fc8c047c0b88"
 	var vm ovirtsdk4.Vm
 	resource.Test(t, resource.TestCase{
-		PreCheck:     func() { testAccPreCheck(t) },
-		Providers:    testAccProviders,
-		CheckDestroy: testAccCheckVMDestroy,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		CheckDestroy:      testAccCheckVMDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccVMBasic(clusterID, templateID),
@@ -50,10 +50,10 @@ func TestAccOvirtVM_basic(t *testing.T) {
 func TestAccOvirtVM_bootDevice(t *testing.T) {
 	var vm ovirtsdk4.Vm
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		IDRefreshName: "ovirt_vm.vm",
-		CheckDestroy:  testAccCheckVMDestroy,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		IDRefreshName:     "ovirt_vm.vm",
+		CheckDestroy:      testAccCheckVMDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccVMBootDevice,
@@ -72,10 +72,10 @@ func TestAccOvirtVM_bootDevice(t *testing.T) {
 func TestAccOvirtVM_noBootDevice(t *testing.T) {
 	var vm ovirtsdk4.Vm
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		IDRefreshName: "ovirt_vm.vm",
-		CheckDestroy:  testAccCheckVMDestroy,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		IDRefreshName:     "ovirt_vm.vm",
+		CheckDestroy:      testAccCheckVMDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccVMNoBootDevice,
@@ -92,10 +92,10 @@ func TestAccOvirtVM_noBootDevice(t *testing.T) {
 func TestAccOvirtVM_blockDevice(t *testing.T) {
 	var vm ovirtsdk4.Vm
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		IDRefreshName: "ovirt_vm.vm",
-		CheckDestroy:  testAccCheckVMDestroy,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		IDRefreshName:     "ovirt_vm.vm",
+		CheckDestroy:      testAccCheckVMDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccVMBlockDevice,
@@ -149,10 +149,10 @@ func TestAccOvirtVM_template(t *testing.T) {
 	newTemplateID := "3c24e89c-7af4-47f8-87d5-de5c4b11d25e"
 
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		IDRefreshName: "ovirt_vm.vm",
-		CheckDestroy:  testAccCheckVMDestroy,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		IDRefreshName:     "ovirt_vm.vm",
+		CheckDestroy:      testAccCheckVMDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccVMTemplate(clusterID, templateID),
@@ -182,10 +182,10 @@ func TestAccOvirtVM_templateClone(t *testing.T) {
 	templateID := "02ff8100-360f-4daa-8624-e70591bac22e"
 
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		IDRefreshName: "ovirt_vm.vm",
-		CheckDestroy:  testAccCheckVMDestroy,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		IDRefreshName:     "ovirt_vm.vm",
+		CheckDestroy:      testAccCheckVMDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccVMTemplateClone(clusterID, templateID),
@@ -207,10 +207,10 @@ func TestAccOvirtVM_vnic(t *testing.T) {
 	templateID := "ad89bd73-941f-473a-9667-afaed8c7cbd1"
 	vnicProfileID := "0000000a-000a-000a-000a-000000000398"
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		IDRefreshName: "ovirt_vm.vm",
-		CheckDestroy:  testAccCheckVMDestroy,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		IDRefreshName:     "ovirt_vm.vm",
+		CheckDestroy:      testAccCheckVMDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccVMVnic(clusterID, templateID, vnicProfileID),
@@ -244,10 +244,10 @@ func TestAccOvirtVM_memory(t *testing.T) {
 	templateID := "02ff8100-360f-4daa-8624-e70591bac22e"
 
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		IDRefreshName: "ovirt_vm.vm",
-		CheckDestroy:  testAccCheckVMDestroy,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		IDRefreshName:     "ovirt_vm.vm",
+		CheckDestroy:      testAccCheckVMDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccVMMemory(clusterID, templateID),
@@ -279,10 +279,10 @@ func TestAccOvirtVM_OperatingSystem(t *testing.T) {
 	os := "rhcos_x64"
 
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		IDRefreshName: "ovirt_vm.vm",
-		CheckDestroy:  func(s *terraform.State) error { return nil },
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		IDRefreshName:     "ovirt_vm.vm",
+		CheckDestroy:      func(s *terraform.State) error { return nil },
 		Steps: []resource.TestStep{
 			{
 				Config: testAccVMOperatingSystem(clusterID, templateID, os),

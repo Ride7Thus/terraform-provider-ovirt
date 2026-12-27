@@ -10,18 +10,18 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/terraform"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func TestAccOvirtUser_basic(t *testing.T) {
 	var user ovirtsdk4.User
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		CheckDestroy:  testAccCheckUserDestroy,
-		IDRefreshName: "ovirt_user.user",
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		CheckDestroy:      testAccCheckUserDestroy,
+		IDRefreshName:     "ovirt_user.user",
 		Steps: []resource.TestStep{
 			{
 				Config: testAccUserBasic(),

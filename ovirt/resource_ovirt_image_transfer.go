@@ -23,9 +23,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 const BufferSize = 50 * 1048576 // 50MiB
@@ -140,7 +140,7 @@ func resourceOvirtImageTransferCreate(d *schema.ResourceData, meta interface{}) 
 		return err
 	}
 
-	jobFinishedConf := &resource.StateChangeConf{
+	jobFinishedConf := &retry.StateChangeConf{
 		// An empty list indicates all jobs are completed
 		Target:     []string{},
 		Refresh:    jobRefreshFunc(conn, correlationID),
@@ -214,7 +214,7 @@ func UploadToDisk(conn *ovirtsdk4.Connection, sourceFile *os.File, diskID string
 			_ = response.Body.Close()
 		}()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10 * time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	if err != nil {
 		log.Printf("Failed to upload disk image, aborting image transfer... (%v)", err)
@@ -426,7 +426,7 @@ func resourceOvirtImageTransferDelete(d *schema.ResourceData, meta interface{}) 
 		DisksService().
 		DiskService(d.Id())
 
-	return resource.Retry(2*time.Minute, func() *resource.RetryError {
+	return retry.Retry(2*time.Minute, func() *retry.RetryError {
 		log.Printf("[DEBUG] Now to remove Disk (%s)", d.Id())
 		_, e := diskService.Remove().Send()
 		if e != nil {
@@ -434,15 +434,15 @@ func resourceOvirtImageTransferDelete(d *schema.ResourceData, meta interface{}) 
 				log.Printf("[DEBUG] Disk (%s) has been removed", d.Id())
 				return nil
 			}
-			return resource.RetryableError(fmt.Errorf("Error removing Disk (%s): %s", d.Id(), e))
+			return retry.RetryableError(fmt.Errorf("Error removing Disk (%s): %s", d.Id(), e))
 		}
-		return resource.RetryableError(fmt.Errorf("Disk (%s) is still being removed", d.Id()))
+		return retry.RetryableError(fmt.Errorf("Disk (%s) is still being removed", d.Id()))
 	})
 }
 
-// ImageTransferStateRefreshFunc returns a resource.StateRefreshFunc that is used to watch
+// ImageTransferStateRefreshFunc returns a retry.StateRefreshFunc that is used to watch
 // an oVirt image transfer.
-func ImageTransferStateRefreshFunc(conn *ovirtsdk4.Connection, transferId string) resource.StateRefreshFunc {
+func ImageTransferStateRefreshFunc(conn *ovirtsdk4.Connection, transferId string) retry.StateRefreshFunc {
 	return func() (interface{}, string, error) {
 		r, err := conn.SystemService().
 			ImageTransfersService().
@@ -533,7 +533,7 @@ func PrepareForTransfer(sourceUrl string) (uploadSize int64, qcowSize uint64, so
 	return uploadSize, qcowSize, sFile, format, nil
 }
 
-func jobRefreshFunc(conn *ovirtsdk4.Connection, correlationID string) resource.StateRefreshFunc {
+func jobRefreshFunc(conn *ovirtsdk4.Connection, correlationID string) retry.StateRefreshFunc {
 	return func() (interface{}, string, error) {
 		jobResp, err := conn.SystemService().JobsService().List().Search(fmt.Sprintf("correlation_id=%s", correlationID)).Send()
 		if err != nil {

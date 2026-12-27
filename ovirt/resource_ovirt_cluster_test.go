@@ -10,9 +10,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/terraform"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func TestAccOvirtCluster_basic(t *testing.T) {
@@ -20,10 +20,10 @@ func TestAccOvirtCluster_basic(t *testing.T) {
 	networkID := "00000000-0000-0000-0000-000000000009"
 	var cluster ovirtsdk4.Cluster
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		IDRefreshName: "ovirt_cluster.cluster",
-		CheckDestroy:  testAccCheckClusterDestroy,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		IDRefreshName:     "ovirt_cluster.cluster",
+		CheckDestroy:      testAccCheckClusterDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccClusterBasic(datacenterID, networkID),

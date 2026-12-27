@@ -13,10 +13,10 @@ import (
 	"math"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/validation"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func resourceOvirtDisk() *schema.Resource {
@@ -139,7 +139,7 @@ func resourceOvirtDiskCreate(d *schema.ResourceData, meta interface{}) error {
 
 	// Wait for disk is ready
 	log.Printf("[DEBUG] Disk (%s) is created and wait for ready (status is OK)", d.Id())
-	okStateConf := &resource.StateChangeConf{
+	okStateConf := &retry.StateChangeConf{
 		Pending:    []string{string(ovirtsdk4.DISKSTATUS_LOCKED)},
 		Target:     []string{string(ovirtsdk4.DISKSTATUS_OK)},
 		Refresh:    DiskStateRefreshFunc(conn, d.Id()),
@@ -220,7 +220,7 @@ func resourceOvirtDiskUpdate(d *schema.ResourceData, meta interface{}) error {
 
 		// Wait for disk is ready
 		log.Printf("[DEBUG] Disk (%s) is updated and wait for ready (status is OK)", d.Id())
-		okStateConf := &resource.StateChangeConf{
+		okStateConf := &retry.StateChangeConf{
 			Target:     []string{string(ovirtsdk4.DISKSTATUS_OK)},
 			Refresh:    DiskStateRefreshFunc(conn, d.Id()),
 			Timeout:    d.Timeout(schema.TimeoutUpdate),
@@ -287,7 +287,7 @@ func resourceOvirtDiskDelete(d *schema.ResourceData, meta interface{}) error {
 		DisksService().
 		DiskService(d.Id())
 
-	return resource.Retry(2*time.Minute, func() *resource.RetryError {
+	return retry.Retry(2*time.Minute, func() *retry.RetryError {
 		log.Printf("[DEBUG] Now to remove Disk (%s)", d.Id())
 		_, e := diskService.Remove().Send()
 		if e != nil {
@@ -295,9 +295,9 @@ func resourceOvirtDiskDelete(d *schema.ResourceData, meta interface{}) error {
 				log.Printf("[DEBUG] Disk (%s) has been removed", d.Id())
 				return nil
 			}
-			return resource.RetryableError(fmt.Errorf("Error removing Disk (%s): %s", d.Id(), e))
+			return retry.RetryableError(fmt.Errorf("Error removing Disk (%s): %s", d.Id(), e))
 		}
-		return resource.RetryableError(fmt.Errorf("Disk (%s) is still being removed", d.Id()))
+		return retry.RetryableError(fmt.Errorf("Disk (%s) is still being removed", d.Id()))
 	})
 }
 
@@ -320,9 +320,9 @@ func getAttachedVMsOfDisk(diskID string, meta interface{}) ([]*ovirtsdk4.Vm, err
 	return nil, nil
 }
 
-// DiskStateRefreshFunc returns a resource.StateRefreshFunc that is used to watch
+// DiskStateRefreshFunc returns a retry.StateRefreshFunc that is used to watch
 // an oVirt Disk.
-func DiskStateRefreshFunc(conn *ovirtsdk4.Connection, diskID string) resource.StateRefreshFunc {
+func DiskStateRefreshFunc(conn *ovirtsdk4.Connection, diskID string) retry.StateRefreshFunc {
 	return func() (interface{}, string, error) {
 		r, err := conn.SystemService().
 			DisksService().

@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func resourceOvirtTag() *schema.Resource {
@@ -127,9 +127,6 @@ func resourceOvirtTagUpdate(d *schema.ResourceData, meta interface{}) error {
 		if err != nil {
 			return err
 		}
-		d.SetPartial("name")
-		d.SetPartial("description")
-		d.SetPartial("parent_id")
 	}
 
 	if d.HasChange("vm_ids") {
@@ -147,7 +144,6 @@ func resourceOvirtTagUpdate(d *schema.ResourceData, meta interface{}) error {
 				return err
 			}
 		}
-		d.SetPartial("vm_ids")
 	}
 
 	if d.HasChange("host_ids") {
@@ -165,7 +161,6 @@ func resourceOvirtTagUpdate(d *schema.ResourceData, meta interface{}) error {
 				return err
 			}
 		}
-		d.SetPartial("host_ids")
 	}
 
 	d.Partial(false)

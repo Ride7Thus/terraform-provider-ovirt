@@ -4,8 +4,8 @@ import (
 	"log"
 	"sort"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func resourceOvirtAffinityGroup() *schema.Resource {

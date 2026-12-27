@@ -8,12 +8,20 @@
 package main
 
 import (
-	"github.com/hashicorp/terraform-plugin-sdk/plugin"
+	"flag"
+
+	"github.com/hashicorp/terraform-plugin-sdk/v2/plugin"
 	"github.com/ovirt/terraform-provider-ovirt/ovirt"
 )
 
 func main() {
+	var debug bool
+	flag.BoolVar(&debug, "debug", false, "run under a debugger such as delve")
+	flag.Parse()
+
 	plugin.Serve(&plugin.ServeOpts{
+		Debug:        debug,
+		ProviderAddr: "registry.terraform.io/ride7thus/ovirt",
 		ProviderFunc: ovirt.ProviderContext(),
 	})
 }

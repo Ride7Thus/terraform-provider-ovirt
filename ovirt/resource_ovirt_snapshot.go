@@ -5,9 +5,9 @@ import (
 	"log"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func resourceOvirtSnapshot() *schema.Resource {
@@ -83,7 +83,7 @@ func resourceOvirtSnapshotCreate(d *schema.ResourceData, meta interface{}) error
 
 	// Wait for snapshot is OK
 	log.Printf("[DEBUG] Snapshot (%s) is created and wait for ready (status is OK)", d.Id())
-	okStateConf := &resource.StateChangeConf{
+	okStateConf := &retry.StateChangeConf{
 		Pending:    []string{string(ovirtsdk4.SNAPSHOTSTATUS_LOCKED)},
 		Target:     []string{string(ovirtsdk4.SNAPSHOTSTATUS_OK)},
 		Refresh:    SnapshotStateRefreshFunc(conn, vmID, snapshotID),
@@ -150,7 +150,7 @@ func resourceOvirtSnapshotDelete(d *schema.ResourceData, meta interface{}) error
 		SnapshotsService().
 		SnapshotService(snapshotID)
 
-	return resource.Retry(d.Timeout(schema.TimeoutDelete), func() *resource.RetryError {
+	return retry.Retry(d.Timeout(schema.TimeoutDelete), func() *retry.RetryError {
 		log.Printf("[DEBUG] Now to remove Snapshot (%s)", d.Id())
 		_, err := snapshotService.Remove().Send()
 		if err != nil {
@@ -159,15 +159,15 @@ func resourceOvirtSnapshotDelete(d *schema.ResourceData, meta interface{}) error
 				log.Printf("[DEBUG] Snapshot (%s) has been removed", d.Id())
 				return nil
 			}
-			return resource.RetryableError(fmt.Errorf("Error removing Snapshot (%s): %s", d.Id(), err))
+			return retry.RetryableError(fmt.Errorf("Error removing Snapshot (%s): %s", d.Id(), err))
 		}
-		return resource.RetryableError(fmt.Errorf("Snapshot (%s) is still being removed", d.Id()))
+		return retry.RetryableError(fmt.Errorf("Snapshot (%s) is still being removed", d.Id()))
 	})
 }
 
-// SnapshotStateRefreshFunc returns a resource.StateRefreshFunc that is used to watch
+// SnapshotStateRefreshFunc returns a retry.StateRefreshFunc that is used to watch
 // an oVirt Snapshot.
-func SnapshotStateRefreshFunc(conn *ovirtsdk4.Connection, vmID, snapshotID string) resource.StateRefreshFunc {
+func SnapshotStateRefreshFunc(conn *ovirtsdk4.Connection, vmID, snapshotID string) retry.StateRefreshFunc {
 	return func() (interface{}, string, error) {
 		r, err := conn.SystemService().
 			VmsService().

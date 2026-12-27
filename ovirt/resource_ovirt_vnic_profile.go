@@ -10,9 +10,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func resourceOvirtVnicProfile() *schema.Resource {
@@ -133,7 +133,7 @@ func resourceOvirtVnicProfileUpdate(d *schema.ResourceData, meta interface{}) er
 func resourceOvirtVnicProfileDelete(d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
-	err := resource.Retry(1*time.Minute, func() *resource.RetryError {
+	err := retry.Retry(1*time.Minute, func() *retry.RetryError {
 		_, e := conn.SystemService().VnicProfilesService().
 			ProfileService(d.Id()).
 			Remove().
@@ -142,7 +142,7 @@ func resourceOvirtVnicProfileDelete(d *schema.ResourceData, meta interface{}) er
 			if _, ok := e.(*ovirtsdk4.NotFoundError); ok {
 				return nil
 			}
-			return resource.RetryableError(fmt.Errorf("failed to delete vnicpfole: %s, wait for next run", e))
+			return retry.RetryableError(fmt.Errorf("failed to delete vnicpfole: %s, wait for next run", e))
 		}
 		return nil
 	})

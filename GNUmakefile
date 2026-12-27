@@ -1,68 +1,74 @@
-TEST?=$$(go list ./... |grep -v 'vendor')
-GOFMT_FILES?=$$(find . -name '*.go' |grep -v vendor)
-WEBSITE_REPO=github.com/hashicorp/terraform-website
-PKG_NAME=ovirt
+# Everything runs in containers: the host needs only docker (or podman) and make.
 
-default: build
-
-release:
-	rm -fr bin
-	mkdir -p bin
-	GOARCH=amd64 GOOS=windows go build -o bin/terraform-provider-ovirt_windows_amd64.exe
-	GOARCH=amd64 GOOS=linux go build -o bin/terraform-provider-ovirt_linux_amd64
-	GOARCH=amd64 GOOS=darwin go build -o bin/terraform-provider-ovirt_darwin_amd64
-
-build: fmtcheck
-	go install
-
-test: fmtcheck
-	go test -i $(TEST) || exit 1
-	echo $(TEST) | \
-		xargs -t -n4 go test $(TESTARGS) -timeout=30s -parallel=4
-
-testacc: fmtcheck
-	TF_ACC=1 go test $(TEST) -v $(TESTARGS) -timeout 180m
-
-vet:
-	@echo "go vet ."
-	@go vet $$(go list ./... | grep -v vendor/) ; if [ $$? -eq 1 ]; then \
-		echo ""; \
-		echo "Vet found suspicious constructs. Please check the reported constructs"; \
-		echo "and fix them if necessary before submitting the code for review."; \
-		exit 1; \
-	fi
-
-fmt:
-	gofmt -w $(GOFMT_FILES)
-
-fmtcheck:
-	@sh -c "'$(CURDIR)/scripts/gofmtcheck.sh'"
-
-errcheck:
-	@sh -c "'$(CURDIR)/scripts/errcheck.sh'"
-
-test-compile:
-	@if [ "$(TEST)" = "./..." ]; then \
-		echo "ERROR: Set TEST to a specific package. For example,"; \
-		echo "  make test-compile TEST=./$(PKG_NAME)"; \
-		exit 1; \
-	fi
-	go test -c $(TEST) $(TESTARGS)
-
-website:
-ifeq (,$(wildcard $(GOPATH)/src/$(WEBSITE_REPO)))
-	echo "$(WEBSITE_REPO) not found in your GOPATH (necessary for layouts and assets), get-ting..."
-	git clone https://$(WEBSITE_REPO) $(GOPATH)/src/$(WEBSITE_REPO)
+ENGINE ?= $(shell command -v docker 2>/dev/null || command -v podman 2>/dev/null)
+ifeq ($(ENGINE),)
+$(error neither docker nor podman found in PATH)
 endif
-	@$(MAKE) -C $(GOPATH)/src/$(WEBSITE_REPO) website-provider PROVIDER_PATH=$(shell pwd) PROVIDER_NAME=$(PKG_NAME)
 
-website-test:
-ifeq (,$(wildcard $(GOPATH)/src/$(WEBSITE_REPO)))
-	echo "$(WEBSITE_REPO) not found in your GOPATH (necessary for layouts and assets), get-ting..."
-	git clone https://$(WEBSITE_REPO) $(GOPATH)/src/$(WEBSITE_REPO)
+VERSION ?= 5.0.0
+# platforms of make mirror
+PLATFORMS ?= linux_amd64 linux_arm64 darwin_arm64
+
+GO_IMAGE ?= docker.io/library/golang:1.27
+TERRAFORM_IMAGE ?= docker.io/hashicorp/terraform:1.17.3
+TOFU_IMAGE ?= ghcr.io/opentofu/opentofu:1.13.13
+
+GOFLAGS ?= -buildvcs=false
+
+# The caches: a named volume, or .cache/ with docker on Linux, where the container
+# runs as the user of the host and could not write to the volume.
+CACHE ?= terraform-provider-ovirt-go-cache
+ifneq ($(findstring docker,$(ENGINE)),)
+ifeq ($(shell uname -s),Linux)
+USER_FLAGS := --user $(shell id -u):$(shell id -g)
+CACHE := $(CURDIR)/.cache
+$(shell mkdir -p $(CACHE))
 endif
-	@$(MAKE) -C $(GOPATH)/src/$(WEBSITE_REPO) website-provider-test PROVIDER_PATH=$(shell pwd) PROVIDER_NAME=$(PKG_NAME)
+endif
 
+# $(call go,<more flags of the container>) <command>
+go = $(ENGINE) run --rm $(USER_FLAGS) -v $(CURDIR):/work:z -v $(CACHE):/cache -w /work -e HOME=/tmp \
+	-e GOCACHE=/cache/build -e GOMODCACHE=/cache/mod -e "GOFLAGS=$(GOFLAGS)" $(1) $(GO_IMAGE)
+# $(call cli,<image>) <script> <arguments>
+cli = $(ENGINE) run --rm -v $(CURDIR):/work:ro,z --entrypoint sh $(1)
 
-.PHONY: build test testacc vet fmt fmtcheck errcheck test-compile website website-test
+.DEFAULT_GOAL := help
+.PHONY: help check lint fmt test test-examples testacc build mirror vendor
 
+help:
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/' | column -t -s "$$(printf '\t')"
+
+check: lint test test-examples ## All checks that need no engine, as CI runs them
+
+lint: ## gofmt and go vet
+	$(call go) sh -euc 'files=$$(gofmt -l main.go ovirt); \
+		[ -z "$$files" ] || { echo "run make fmt:" $$files >&2; exit 1; }; go vet ./...'
+
+fmt: ## Format the code
+	$(call go) gofmt -w main.go ovirt
+
+test: ## Unit tests with the race detector
+	$(call go) go test -race ./...
+
+test-examples: mirror ## Validate examples/ with Terraform and OpenTofu
+	$(call cli,$(TERRAFORM_IMAGE)) /work/examples/validate.sh terraform
+	$(call cli,$(TOFU_IMAGE)) /work/examples/validate.sh tofu
+
+testacc: ## Acceptance tests: they create and remove objects in the engine of OVIRT_URL
+	$(call go,-e TF_ACC=1 -e OVIRT_URL -e OVIRT_USERNAME -e OVIRT_PASSWORD -e OVIRT_INSECURE -e OVIRT_CAFILE \
+		-e OVIRT_CA_BUNDLE) go test ./ovirt -v $(TESTARGS) -timeout 180m
+
+build: ## Provider for the platform of the container in dist/
+	$(call go,-e CGO_ENABLED=0) go build -trimpath -ldflags '-s -w' -o dist/terraform-provider-ovirt .
+
+mirror: ## Plugin directory of Terraform and OpenTofu in dist/mirror (PLATFORMS, VERSION)
+	$(call go,-e CGO_ENABLED=0) sh -euc 'for p in $(PLATFORMS); do \
+		for host in registry.terraform.io registry.opentofu.org; do \
+			GOOS=$${p%_*} GOARCH=$${p#*_} go build -trimpath -ldflags "-s -w" \
+				-o dist/mirror/$$host/ride7thus/ovirt/$(VERSION)/$$p/terraform-provider-ovirt_v$(VERSION) .; \
+		done; done'
+
+vendor: ## Tidy go.mod and refresh vendor/: GH_TOKEN=$(gh auth token) make vendor
+	$(call go,-e GH_TOKEN -e GOPRIVATE=github.com/Ride7Thus) sh -euc '[ -z "$${GH_TOKEN:-}" ] || \
+		git config --global url."https://x-access-token:$$GH_TOKEN@github.com/Ride7Thus/".insteadOf \
+			https://github.com/Ride7Thus/; go mod tidy; go mod vendor'

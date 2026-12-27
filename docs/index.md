@@ -6,13 +6,21 @@ Use the navigation to the left to read about the available resources.
 ## Example Usage
 
 ```hcl
+terraform {
+  required_providers {
+    ovirt = {
+      source = "ride7thus/ovirt"
+    }
+  }
+}
+
 # Configure the oVirt Provider
 provider "ovirt" {
   url      = "https://engine-api/ovirt-engine/api"
   username = "admin@internal"
   password = "thepassword"
-  cafile = "/path/to/ca.pem"
-  headers {
+  cafile   = "/path/to/ca.pem"
+  headers = {
     filter      = true
     all_content = true
   }

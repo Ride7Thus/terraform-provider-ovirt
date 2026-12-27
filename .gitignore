@@ -24,3 +24,8 @@ bin/
 terraform.tfvars
 .terraform.lock.hcl
 terraform.d
+
+# build output and caches
+dist/
+.cache/
+.DS_Store

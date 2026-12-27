@@ -1,3 +1,14 @@
+## v5.0.0 (unreleased)
+
+The classic provider on current libraries. Resources, data sources and their arguments are unchanged.
+
+- terraform-plugin-sdk v1.8.0 -> v2.41.1, tests on terraform-plugin-testing; Go 1.27
+- go-ovirt 2021-03 -> v4 from github.com/Ride7Thus/go-ovirt
+- Checked with Terraform 1.17.3 and OpenTofu 1.13.13
+- Terraform 0.11 and older are not supported any more
+- Provider address `ride7thus/ovirt`, see README on moving a state
+- Builds and checks run in containers, GitHub Actions instead of Travis CI
+
 ## v4.4.5-r.0
 
 This version is a feature release and **breaks backwards compatibility**. It contains two changes:

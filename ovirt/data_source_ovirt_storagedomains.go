@@ -11,10 +11,10 @@ import (
 	"regexp"
 	"strconv"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/validation"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/id"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func dataSourceOvirtStorageDomains() *schema.Resource {
@@ -26,7 +26,7 @@ func dataSourceOvirtStorageDomains() *schema.Resource {
 				Type:         schema.TypeString,
 				Optional:     true,
 				ForceNew:     true,
-				ValidateFunc: validation.ValidateRegexp,
+				ValidateFunc: validation.StringIsValidRegExp,
 			},
 			"storagedomains": {
 				Type:     schema.TypeList,
@@ -153,6 +153,6 @@ func storageDomainsDecriptionAttributes(d *schema.ResourceData, storagedomains [
 		}
 		s = append(s, mapping)
 	}
-	d.SetId(resource.UniqueId())
+	d.SetId(id.UniqueId())
 	return d.Set("storagedomains", s)
 }

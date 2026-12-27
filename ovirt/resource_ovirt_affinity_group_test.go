@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/terraform"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func TestAccOvirtAffinityGroup_basic(t *testing.T) {
@@ -15,10 +15,10 @@ func TestAccOvirtAffinityGroup_basic(t *testing.T) {
 	rString := "testAccOvirtAffinityGroupBasic"
 	cString := "Default"
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		IDRefreshName: resourceName,
-		CheckDestroy:  testAccCheckAffinityGroupDestroy,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		IDRefreshName:     resourceName,
+		CheckDestroy:      testAccCheckAffinityGroupDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccAffinityGroupBasic(cString, rString),

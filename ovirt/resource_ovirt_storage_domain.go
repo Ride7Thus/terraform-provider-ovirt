@@ -11,10 +11,10 @@ import (
 	"log"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/validation"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func resourceOvirtStorageDomain() *schema.Resource {
@@ -197,7 +197,7 @@ func resourceOvirtStorageDomainCreate(d *schema.ResourceData, meta interface{}) 
 
 	// The storage domain is attached to the data center and is automatically activated.
 	log.Printf("[DEBUG] Wait for StorageDomain (%s) status to become active", d.Id())
-	activeStateConf := &resource.StateChangeConf{
+	activeStateConf := &retry.StateChangeConf{
 		Target:     []string{string(ovirtsdk4.STORAGEDOMAINSTATUS_ACTIVE)},
 		Refresh:    StorageDomainStateRefreshFunc(conn, d.Id()),
 		Timeout:    d.Timeout(schema.TimeoutCreate),
@@ -318,9 +318,9 @@ func resourceOvirtStorageDomainDelete(d *schema.ResourceData, meta interface{}) 
 	return nil
 }
 
-// StorageDomainStateRefreshFunc returns a resource.StateRefreshFunc that is used to watch
+// StorageDomainStateRefreshFunc returns a retry.StateRefreshFunc that is used to watch
 // an oVirt Storage Domain.
-func StorageDomainStateRefreshFunc(conn *ovirtsdk4.Connection, sdID string) resource.StateRefreshFunc {
+func StorageDomainStateRefreshFunc(conn *ovirtsdk4.Connection, sdID string) retry.StateRefreshFunc {
 	return func() (interface{}, string, error) {
 
 		// First, try to get status from systemService.sdsService.sdService
@@ -360,12 +360,12 @@ func StorageDomainStateRefreshFunc(conn *ovirtsdk4.Connection, sdID string) reso
 
 // Finds the ID of the Datacenter that a given StorageDomain is attached to.
 // The values returned:
-// 	1. When the given StorageDomain does not exists:
-//			<"", ovirtsdk4.NotFoundError>
+//  1. When the given StorageDomain does not exists:
+//     <"", ovirtsdk4.NotFoundError>
 //  2. When the given StorageDomain is not attached to any Datacenter:
-//			<"", nil>
+//     <"", nil>
 //  3. When everything is ok:
-//			<DC-ID, nil>
+//     <DC-ID, nil>
 func findAttachedDatacenterByStorageDomain(conn *ovirtsdk4.Connection, sdID string) (string, error) {
 	r, err := conn.SystemService().
 		StorageDomainsService().
@@ -458,7 +458,7 @@ func maintenanceOvirtStorageDomain(conn *ovirtsdk4.Connection, attachedDcID, sdI
 	attachedSdService.Deactivate().Send()
 	// The StorageDomain is attached to the Datacenter and is automatically activated.
 	log.Printf("[DEBUG] Wait for StorageDomain (%s) status to become maintenance", sdID)
-	maintenanceStateConf := &resource.StateChangeConf{
+	maintenanceStateConf := &retry.StateChangeConf{
 		Target:     []string{string(ovirtsdk4.STORAGEDOMAINSTATUS_MAINTENANCE)},
 		Refresh:    StorageDomainStateRefreshFunc(conn, sdID),
 		Timeout:    5 * time.Minute,
@@ -506,16 +506,16 @@ func unAttachedOvirtStorageDomain(conn *ovirtsdk4.Connection, attachedDcID, sdID
 	if resp.MustStorageDomain().MustStatus() == ovirtsdk4.STORAGEDOMAINSTATUS_MAINTENANCE {
 		attachedSdService.Remove().Send()
 		log.Printf("[DEBUG] Wait for StorageDomain (%s) to be unattached", sdID)
-		return resource.Retry(5*time.Minute, func() *resource.RetryError {
+		return retry.Retry(5*time.Minute, func() *retry.RetryError {
 			_, err := attachedSdService.Get().Send()
 			if err != nil {
 				if _, ok := err.(*ovirtsdk4.NotFoundError); ok {
 					log.Printf("[DEBUG] StorageDomain (%s) has been unattached", sdID)
 					return nil
 				}
-				return resource.RetryableError(fmt.Errorf("Error unattaching StorageDomain (%s): %s", sdID, err))
+				return retry.RetryableError(fmt.Errorf("Error unattaching StorageDomain (%s): %s", sdID, err))
 			}
-			return resource.RetryableError(fmt.Errorf("StorageDomain (%s) is being unattached", sdID))
+			return retry.RetryableError(fmt.Errorf("StorageDomain (%s) is being unattached", sdID))
 		})
 	}
 	return nil

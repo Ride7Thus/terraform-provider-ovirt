@@ -12,7 +12,7 @@ import (
 	"net"
 	"strings"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 )
 
 func extractSemanticVerion(version string) (major, minor, patch string) {
@@ -65,7 +65,7 @@ func parseResourceID(id string, count int) ([]string, error) {
 	return parts, nil
 }
 
-//Converts an array of type []interface{} to []string, notice that all the interface elements needs to be strings
+// Converts an array of type []interface{} to []string, notice that all the interface elements needs to be strings
 func convInterfaceArrToStringArr(arr []interface{}) ([]string, error) {
 	var newArr []string
 	for _, val := range arr {

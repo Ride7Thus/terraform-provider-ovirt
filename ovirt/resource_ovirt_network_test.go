@@ -11,9 +11,9 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/terraform"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func TestAccOvirtNetwork_basic(t *testing.T) {
@@ -23,10 +23,10 @@ func TestAccOvirtNetwork_basic(t *testing.T) {
 	mtu, mtuUpdate := 1500, 2000
 	var network ovirtsdk4.Network
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		CheckDestroy:  testAccCheckNetworkDestroy,
-		IDRefreshName: "ovirt_network.network",
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		CheckDestroy:      testAccCheckNetworkDestroy,
+		IDRefreshName:     "ovirt_network.network",
 		Steps: []resource.TestStep{
 			{
 				Config: testAccNetworkBasic(datacenterID, desc, vlanID, mtu),

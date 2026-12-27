@@ -15,42 +15,72 @@ While in the last five months, the upstream project was not actively maintained 
 If possible, I would surely be happy to contribute back to the upstream again. ^_^ .
 
 
+About this fork
+---------------
+
+This is the provider with the classic resource model (`ovirt_vm` with `block_device`, `initialization`, `nics` and so on),
+as it was before the rewrite of version 2, moved to the current Terraform plugin SDK. Configurations and states of the
+classic provider keep working: resources, data sources and their arguments are the same.
+
+* [terraform-plugin-sdk](https://github.com/hashicorp/terraform-plugin-sdk) v2, plugin protocol 5
+* oVirt SDK: [Ride7Thus/go-ovirt](https://github.com/Ride7Thus/go-ovirt) v4, a copy of it is in `vendor/`
+* checked with Terraform 1.17 and OpenTofu 1.13
+
 Requirements
 ------------
 
--	[Terraform](https://www.terraform.io/downloads.html) 0.11.x
--	[Go](https://golang.org/doc/install) 1.12 (to build the provider plugin)
+-	Terraform 1.x or OpenTofu 1.x
+-	docker or podman and make to build the provider; Go runs in a container
 
-
-Developing The Provider
------------------------
-
-If you wish to work on the provider, you'll first need [Go](https://golang.org) installed on your machine (version 1.12+ is *required*). You'll also need to correctly setup a [GOPATH](https://golang.org/doc/code.html#GOPATH), as well as adding `$GOPATH/bin` to your `$PATH`.
-
-*Note:* This project uses [Go Modules](https://blog.golang.org/using-go-modules) making it safe to work with it outside of your existing [GOPATH](http://golang.org/doc/code.html#GOPATH). The instructions that follow assume a directory in your home directory outside of the standard GOPATH (i.e `$HOME/development/terraform-providers/`).
-
-Clone repository to: `$HOME/development/terraform-providers/`
+Building
+--------
 
 ```sh
-$ mkdir -p $HOME/development/terraform-providers/
-$ cd $HOME/development/terraform-providers/
-$ git clone git@github.com:ovirt/terraform-provider-ovirt
-...
+$ make            # list the targets
+$ make check      # gofmt, go vet, unit tests, examples in Terraform and OpenTofu
+$ make mirror     # provider for PLATFORMS="linux_amd64 linux_arm64 darwin_arm64" in dist/mirror
 ```
 
-To compile the provider, run `make build`. This will build the provider and put the provider binary in the `$GOPATH/bin` directory.
+`vendor/` is committed, so a build needs no access to the fork of the SDK. To update dependencies, edit `go.mod` and run
+`GH_TOKEN=$(gh auth token) make vendor`.
+
+`make testacc` runs the acceptance tests against the engine of `OVIRT_URL`. They create and remove objects, and many of
+them expect objects of a particular test environment.
+
+Installing
+----------
+
+The provider is not in a registry. `make mirror` lays it out the way Terraform and OpenTofu look for local plugins, copy
+the contents of `dist/mirror` to `~/.terraform.d/plugins`:
 
 ```sh
-$ make build
-...
-$ $GOPATH/bin/terraform-provider-ovirt
-...
+$ mkdir -p ~/.terraform.d/plugins && cp -R dist/mirror/. ~/.terraform.d/plugins/
 ```
 
+or mount it, when the CLI itself runs in a container:
 
-Using the provider
-------------------
-If you're building the provider, follow the instructions to [install it as a plugin.](https://www.terraform.io/docs/plugins/basics.html#installing-a-plugin) After placing it into your plugins directory,  run `terraform init` to initialize it.
+```sh
+$ docker run --rm -it -v "$PWD/dist/mirror:/root/.terraform.d/plugins:ro" -v "$PWD:/work" -w /work \
+    ghcr.io/opentofu/opentofu:1.13.13 init
+```
+
+```HCL
+terraform {
+  required_providers {
+    ovirt = {
+      source  = "ride7thus/ovirt"
+      version = ">= 5.0.0"
+    }
+  }
+}
+```
+
+A state written with another address of the provider has to be moved once. `terraform providers` shows the old address:
+
+```sh
+$ terraform state replace-provider registry.terraform.io/ovirt/ovirt registry.terraform.io/ride7thus/ovirt
+$ tofu state replace-provider registry.opentofu.org/ovirt/ovirt registry.opentofu.org/ride7thus/ovirt
+```
 
 Provider Usage
 --------------
@@ -71,16 +101,19 @@ provider "ovirt" {
   * ca_bundle - (Optional) The oVirt engine CA certificate for TLS verification as a string input
   * insecure - (Optional) Disables TLS certificate verification
 * Resources
+  * ovirt_affinity_group
   * ovirt_cluster
   * ovirt_datacenter
   * ovirt_disk
   * ovirt_disk_attachment
   * ovirt_host
+  * ovirt_image_transfer
   * ovirt_mac_pool
   * ovirt_network
   * ovirt_snapshot
   * ovirt_storage_domain
   * ovirt_tag
+  * ovirt_template
   * ovirt_user
   * ovirt_vm
   * ovirt_vnic
@@ -95,17 +128,12 @@ provider "ovirt" {
   * ovirt_networks
   * ovirt_nics
   * ovirt_storagedomains
-  * ovirt_template
+  * ovirt_templates
   * ovirt_users
   * ovirt_vms
   * ovirt_vnic_profiles
 
 Provider Documents
 --------------
-Currently the documents for this provider is not hosted by the official site [Terraform Providers](https://www.terraform.io/docs/providers/index.html). Please enter the provider directory and build the website locally.
 
-```sh
-$ make website
-```
-
-The commands above will start a docker-based web server powered by [Middleman](https://middlemanapp.com/), which hosts the documents in `website` directory. Simply open `http://localhost:4567/docs/providers/ovirt` and enjoy them.
+See [docs](docs/index.md) and [examples](examples).

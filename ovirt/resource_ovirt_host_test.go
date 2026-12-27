@@ -10,9 +10,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/terraform"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func TestAccOvirtHost_basic(t *testing.T) {
@@ -20,10 +20,10 @@ func TestAccOvirtHost_basic(t *testing.T) {
 	clusterID, updateClusterID := "ffeb3172-342e-11e9-8787-0cc47a7c8ea6", "ffeb3172-342e-11e9-8787-0cc47a7c8ea6"
 	address, updateAddress := "10.10.0.171", "10.10.0.171"
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		IDRefreshName: "ovirt_host.host",
-		CheckDestroy:  testAccCheckHostDestroy,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		IDRefreshName:     "ovirt_host.host",
+		CheckDestroy:      testAccCheckHostDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccHostBasic(address, clusterID),

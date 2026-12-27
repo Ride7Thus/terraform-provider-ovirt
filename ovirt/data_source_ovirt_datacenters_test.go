@@ -9,13 +9,13 @@ package ovirt
 import (
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
 
 func TestAccOvirtDataCentersDataSource_nameRegexFilter(t *testing.T) {
 	resource.Test(t, resource.TestCase{
-		PreCheck:  func() { testAccPreCheck(t) },
-		Providers: testAccProviders,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccCheckOvirtDataCentersDataSourceNameRegexConfig,
@@ -31,8 +31,8 @@ func TestAccOvirtDataCentersDataSource_nameRegexFilter(t *testing.T) {
 
 func TestAccOvirtDataCentersDataSource_searchFilter(t *testing.T) {
 	resource.Test(t, resource.TestCase{
-		PreCheck:  func() { testAccPreCheck(t) },
-		Providers: testAccProviders,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccCheckOvirtDataCentersDataSourceSearchConfig,

@@ -11,9 +11,9 @@ import (
 	"log"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func resourceOvirtDiskAttachment() *schema.Resource {
@@ -246,7 +246,7 @@ func resourceOvirtDiskAttachmentDelete(d *schema.ResourceData, meta interface{})
 		}
 
 		log.Printf("[DEBUG] DiskAttachment (%s) is updated and wait for inactive", d.Id())
-		inactiveStateConf := &resource.StateChangeConf{
+		inactiveStateConf := &retry.StateChangeConf{
 			Target:     []string{"inactive"},
 			Refresh:    DiskAttachmentStateRefreshFunc(conn, vmID, diskID),
 			Timeout:    d.Timeout(schema.TimeoutCreate),
@@ -270,9 +270,9 @@ func resourceOvirtDiskAttachmentDelete(d *schema.ResourceData, meta interface{})
 	return nil
 }
 
-// DiskAttachmentStateRefreshFunc returns a resource.StateRefreshFunc that is used to watch
+// DiskAttachmentStateRefreshFunc returns a retry.StateRefreshFunc that is used to watch
 // an oVirt DiskAttachment.
-func DiskAttachmentStateRefreshFunc(conn *ovirtsdk4.Connection, vmID, diskID string) resource.StateRefreshFunc {
+func DiskAttachmentStateRefreshFunc(conn *ovirtsdk4.Connection, vmID, diskID string) retry.StateRefreshFunc {
 	return func() (interface{}, string, error) {
 		r, err := conn.SystemService().
 			VmsService().

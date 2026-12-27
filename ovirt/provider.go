@@ -11,16 +11,15 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/terraform"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 type providerContext struct {
 	semaphores *semaphoreProvider
 }
 
-func ProviderContext() func() terraform.ResourceProvider {
+func ProviderContext() func() *schema.Provider {
 	c := &providerContext{
 		semaphores: newSemaphoreProvider(),
 	}
@@ -28,7 +27,7 @@ func ProviderContext() func() terraform.ResourceProvider {
 }
 
 // Provider returns oVirt provider configuration
-func (c *providerContext) Provider() terraform.ResourceProvider {
+func (c *providerContext) Provider() *schema.Provider {
 	return &schema.Provider{
 		Schema: map[string]*schema.Schema{
 			"username": {

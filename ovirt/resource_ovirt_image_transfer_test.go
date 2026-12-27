@@ -10,9 +10,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/terraform"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func TestAccOvirtImageTransfer_basic(t *testing.T) {
@@ -21,10 +21,10 @@ func TestAccOvirtImageTransfer_basic(t *testing.T) {
 	sourceUrl := "http://download.cirros-cloud.net/0.4.0/cirros-0.4.0-x86_64-disk.img"
 	sdId := "d787bf6b-fae1-4a3e-b773-2ac466599d29"
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		IDRefreshName: "ovirt_image_transfer.transfer.id",
-		CheckDestroy:  testAccCheckImageTransferDestroy,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		IDRefreshName:     "ovirt_image_transfer.transfer.id",
+		CheckDestroy:      testAccCheckImageTransferDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccImageTransferBasic(alias, sourceUrl, sdId),

@@ -7,10 +7,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/validation"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/id"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func dataSourceOvirtTemplates() *schema.Resource {
@@ -24,7 +24,7 @@ func dataSourceOvirtTemplates() *schema.Resource {
 				Type:         schema.TypeString,
 				Optional:     true,
 				ForceNew:     true,
-				ValidateFunc: validation.ValidateRegexp,
+				ValidateFunc: validation.StringIsValidRegExp,
 			},
 			"latest": {
 				Type:     schema.TypeBool,
@@ -152,7 +152,7 @@ func templatesDescriptionAttributes(d *schema.ResourceData, templates []*ovirtsd
 		}
 		s = append(s, mapping)
 	}
-	d.SetId(resource.UniqueId())
+	d.SetId(id.UniqueId())
 	return d.Set("templates", s)
 }
 

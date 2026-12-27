@@ -10,9 +10,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/terraform"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func TestAccOvirtDiskAttachment_basic(t *testing.T) {
@@ -20,10 +20,10 @@ func TestAccOvirtDiskAttachment_basic(t *testing.T) {
 	vmID := "437d0f69-d1eb-441f-bf6b-0e97797fe11e"
 	diskID := "230349f6-59a9-47e9-bc90-7c1221645b07"
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		IDRefreshName: "ovirt_disk_attachment.attachment",
-		CheckDestroy:  testAccCheckDiskAttachmentDestroy,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		IDRefreshName:     "ovirt_disk_attachment.attachment",
+		CheckDestroy:      testAccCheckDiskAttachmentDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDiskAttachmentBasic(vmID, diskID),

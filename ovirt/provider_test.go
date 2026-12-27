@@ -12,29 +12,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/terraform"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
-var testAccProviders map[string]terraform.ResourceProvider
-var testAccProvider *schema.Provider
+// testAccProvider is the instance the tests run against: the checks read its
+// connection through Meta().
+var testAccProvider = ProviderContext()()
 
-func init() {
-	testAccProvider = ProviderContext()().(*schema.Provider)
-	testAccProviders = map[string]terraform.ResourceProvider{
-		"ovirt": testAccProvider,
-	}
+var testAccProviderFactories = map[string]func() (*schema.Provider, error){
+	"ovirt": func() (*schema.Provider, error) { return testAccProvider, nil },
 }
 
 func TestProvider(t *testing.T) {
-	if err := ProviderContext()().(*schema.Provider).InternalValidate(); err != nil {
+	if err := ProviderContext()().InternalValidate(); err != nil {
 		t.Fatalf("err: %s", err)
 	}
-}
-
-func TestProvider_impl(t *testing.T) {
-	var _ terraform.ResourceProvider = ProviderContext()()
 }
 
 func testAccPreCheck(t *testing.T) {

@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/schema"
-	"github.com/hashicorp/terraform-plugin-sdk/helper/validation"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 const (
@@ -168,7 +168,6 @@ func resourceOvirtVM(c *providerContext) *schema.Resource {
 			"nic": {
 				Type:     schema.TypeList,
 				Computed: true,
-				MaxItems: 1,
 				Elem: &schema.Resource{
 					Schema: map[string]*schema.Schema{
 						"device_id": {
@@ -517,7 +516,7 @@ func vmPowerSeqStart(conn *ovirtsdk4.Connection, d *schema.ResourceData, seq Pow
 	var Vm *ovirtsdk4.Vm
 	vmService := conn.SystemService().VmsService().VmService(d.Id())
 
-	downStateConf := &resource.StateChangeConf{
+	downStateConf := &retry.StateChangeConf{
 		Target:     []string{string(ovirtsdk4.VMSTATUS_DOWN)},
 		Refresh:    VMStateRefreshFunc(conn, d.Id()),
 		Timeout:    d.Timeout(schema.TimeoutDelete),
@@ -525,7 +524,7 @@ func vmPowerSeqStart(conn *ovirtsdk4.Connection, d *schema.ResourceData, seq Pow
 		MinTimeout: 3 * time.Second,
 	}
 
-	upStateConf := &resource.StateChangeConf{
+	upStateConf := &retry.StateChangeConf{
 		Target:     []string{string(ovirtsdk4.VMSTATUS_UP)},
 		Refresh:    VMStateRefreshFunc(conn, d.Id()),
 		Timeout:    d.Timeout(schema.TimeoutDelete),
@@ -961,7 +960,7 @@ func (c *providerContext) resourceOvirtVMCreate(d *schema.ResourceData, meta int
 	d.SetId(newVM.MustId())
 
 	log.Printf("[DEBUG] VM (%s) is created and wait for ready (status is down)", d.Id())
-	downStateConf := &resource.StateChangeConf{
+	downStateConf := &retry.StateChangeConf{
 		Target:     []string{string(ovirtsdk4.VMSTATUS_DOWN)},
 		Refresh:    VMStateRefreshFunc(conn, d.Id()),
 		Timeout:    d.Timeout(schema.TimeoutCreate),
@@ -1053,7 +1052,7 @@ func (c *providerContext) resourceOvirtVMCreate(d *schema.ResourceData, meta int
 		// Wait until vm is up
 		log.Printf("[DEBUG] Wait for VM (%s) status to become up", d.Id())
 
-		upStateConf := &resource.StateChangeConf{
+		upStateConf := &retry.StateChangeConf{
 			Target:     []string{string(ovirtsdk4.VMSTATUS_UP)},
 			Refresh:    VMStateRefreshFunc(conn, d.Id()),
 			Timeout:    d.Timeout(schema.TimeoutCreate),
@@ -1344,7 +1343,7 @@ func resourceOvirtVMUpdate(d *schema.ResourceData, meta interface{}) error {
 		// Wait until vm is update status
 		log.Printf("[DEBUG] Wait for VM (%s) status to become %s", d.Id(), vm_status)
 
-		desiredStateConf := &resource.StateChangeConf{
+		desiredStateConf := &retry.StateChangeConf{
 			Target:     []string{string(vm_status)},
 			Refresh:    VMStateRefreshFunc(conn, d.Id()),
 			Timeout:    d.Timeout(schema.TimeoutCreate),
@@ -1603,8 +1602,8 @@ func resourceOvirtVMDelete(d *schema.ResourceData, meta interface{}) error {
 		}
 	}
 
-	return resource.Retry(
-		3*time.Minute, func() *resource.RetryError {
+	return retry.Retry(
+		3*time.Minute, func() *retry.RetryError {
 			log.Printf("[DEBUG] Now to remove VM (%s)", d.Id())
 			_, err = vmService.Remove().
 				DetachOnly(detachOnly).
@@ -1615,7 +1614,7 @@ func resourceOvirtVMDelete(d *schema.ResourceData, meta interface{}) error {
 					log.Printf("[DEBUG] VM (%s) has been removed", d.Id())
 					return nil
 				}
-				return resource.RetryableError(
+				return retry.RetryableError(
 					fmt.Errorf(
 						"Error removing VM (%s): %s",
 						vm.MustTemplate().MustId(),
@@ -1623,14 +1622,14 @@ func resourceOvirtVMDelete(d *schema.ResourceData, meta interface{}) error {
 					),
 				)
 			}
-			return resource.RetryableError(fmt.Errorf("VM (%s) is still being removed", vm.MustTemplate().MustId()))
+			return retry.RetryableError(fmt.Errorf("VM (%s) is still being removed", vm.MustTemplate().MustId()))
 		},
 	)
 }
 
-// VMStateRefreshFunc returns a resource.StateRefreshFunc that is used to watch
+// VMStateRefreshFunc returns a retry.StateRefreshFunc that is used to watch
 // an oVirt VM.
-func VMStateRefreshFunc(conn *ovirtsdk4.Connection, vmID string) resource.StateRefreshFunc {
+func VMStateRefreshFunc(conn *ovirtsdk4.Connection, vmID string) retry.StateRefreshFunc {
 	return func() (interface{}, string, error) {
 		r, err := conn.SystemService().
 			VmsService().
@@ -1884,15 +1883,15 @@ func ovirtAttachDisks(s []interface{}, vmID string, meta interface{}) error {
 		diskService := conn.SystemService().DisksService().
 			DiskService(diskID)
 		var disk *ovirtsdk4.Disk
-		err := resource.Retry(
-			30*time.Second, func() *resource.RetryError {
+		err := retry.Retry(
+			30*time.Second, func() *retry.RetryError {
 				getDiskResp, err := diskService.Get().Send()
 				if err != nil {
-					return resource.RetryableError(err)
+					return retry.RetryableError(err)
 				}
 				disk = getDiskResp.MustDisk()
 				if disk.MustStatus() == ovirtsdk4.DISKSTATUS_LOCKED {
-					return resource.RetryableError(fmt.Errorf("disk is locked, wait for next check"))
+					return retry.RetryableError(fmt.Errorf("disk is locked, wait for next check"))
 				}
 				return nil
 			},
@@ -1966,7 +1965,7 @@ func ovirtModifyRootDevice(d *schema.ResourceData, meta interface{}) error {
 		}
 		diskSchema := resourceOvirtDisk()
 		log.Printf("[DEBUG] Disk (%s) is updated and wait for ready (status is OK)", diskID)
-		okStateConf := &resource.StateChangeConf{
+		okStateConf := &retry.StateChangeConf{
 			Target:     []string{string(ovirtsdk4.DISKSTATUS_OK)},
 			Refresh:    DiskStateRefreshFunc(conn, diskID),
 			Timeout:    *diskSchema.Timeouts.Update,
@@ -2196,7 +2195,7 @@ func ovirtDiskAttachmentDelete(vmID string, diskID string, conn *ovirtsdk4.Conne
 		}
 
 		log.Printf("[DEBUG] DiskAttachment (%s:%s) is updated and wait for inactive", vmID, diskID)
-		inactiveStateConf := &resource.StateChangeConf{
+		inactiveStateConf := &retry.StateChangeConf{
 			Target:     []string{"inactive"},
 			Refresh:    DiskAttachmentStateRefreshFunc(conn, vmID, diskID),
 			Timeout:    time.Duration(10 * time.Minute),

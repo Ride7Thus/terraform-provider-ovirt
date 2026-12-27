@@ -10,9 +10,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/terraform"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func TestAccOvirtStorageDomain_nfs(t *testing.T) {
@@ -20,10 +20,10 @@ func TestAccOvirtStorageDomain_nfs(t *testing.T) {
 	hostID, dcID := "e92e4a4b-2960-4b28-927b-17d8eb800b98", "5baef02d-033c-0252-0168-0000000001d3"
 	nfsAddr, nfsPath := "10.1.110.18", "/data161"
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		CheckDestroy:  testAccCheckStorageDomainDestroy,
-		IDRefreshName: "ovirt_storage_domain.dataNFS",
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		CheckDestroy:      testAccCheckStorageDomainDestroy,
+		IDRefreshName:     "ovirt_storage_domain.dataNFS",
 		Steps: []resource.TestStep{
 			{
 				Config: testAccStorageDomainNFS(hostID, dcID, nfsAddr, nfsPath),

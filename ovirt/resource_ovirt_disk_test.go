@@ -10,9 +10,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/terraform"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func TestAccOvirtDisk_basic(t *testing.T) {
@@ -21,10 +21,10 @@ func TestAccOvirtDisk_basic(t *testing.T) {
 	quotaID := "1ab0cac2-8200-4e52-9c2d-e636911a7e9b"
 	clusterID := "5b90f237-033c-004f-0234-000000000331"
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		IDRefreshName: "ovirt_disk.disk",
-		CheckDestroy:  testAccCheckDiskDestroy,
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		IDRefreshName:     "ovirt_disk.disk",
+		CheckDestroy:      testAccCheckDiskDestroy,
 		Steps: []resource.TestStep{
 			{
 				Config: testAccDiskBasic(clusterID, quotaID, storageDomainID),

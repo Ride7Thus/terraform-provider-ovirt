@@ -25,7 +25,6 @@ data "ovirt_networks" "n" {
 
 
 locals {
-  new_id        = [for t in data.ovirt_templates.t.templates : t.id if substr(t.name, 0, 5) != "Blank"]
   cluster       = [for c in data.ovirt_clusters.c.clusters : c if c.name == "Default"]
   datacenter_id = local.cluster.0.datacenter_id
   network_id    = [for n in local.cluster.0.networks : n.id if n.name == "ovirtmgmt"]
@@ -42,6 +41,3 @@ output "networks" {
 output "cluster_networks" {
   value = local.cluster.0.networks
 }
-
-
-

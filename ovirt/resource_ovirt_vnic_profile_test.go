@@ -10,18 +10,18 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-sdk/helper/resource"
-	"github.com/hashicorp/terraform-plugin-sdk/terraform"
-	ovirtsdk4 "github.com/ovirt/go-ovirt"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func TestAccOvirtVnicProfile_basic(t *testing.T) {
 	var profile ovirtsdk4.VnicProfile
 	resource.Test(t, resource.TestCase{
-		PreCheck:      func() { testAccPreCheck(t) },
-		Providers:     testAccProviders,
-		CheckDestroy:  testAccCheckVnicProfileDestroy,
-		IDRefreshName: "ovirt_vnic_profile.profile",
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		CheckDestroy:      testAccCheckVnicProfileDestroy,
+		IDRefreshName:     "ovirt_vnic_profile.profile",
 		Steps: []resource.TestStep{
 			{
 				Config: testAccVnicProfileBasic,
