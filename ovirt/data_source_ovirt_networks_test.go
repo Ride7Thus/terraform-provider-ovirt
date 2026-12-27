@@ -6,23 +6,30 @@
 package ovirt
 
 import (
-	"regexp"
+	"fmt"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
 
 func TestAccOvirtNetworksDataSource_nameRegexFilter(t *testing.T) {
+	o := testAccFindObjects(t)
+	name := testAccName("net")
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtNetworksDataSourceNameRegexConfig,
+				Config: o.network("network", name) + fmt.Sprintf(`
+data "ovirt_networks" "name_regex_filtered" {
+  name_regex = "^%s*"
+  depends_on = [ovirt_network.network]
+}
+`, name),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_networks.name_regex_filtered_network"),
-					resource.TestCheckResourceAttr("data.ovirt_networks.name_regex_filtered_network", "networks.#", "1"),
-					resource.TestMatchResourceAttr("data.ovirt_networks.name_regex_filtered_network", "networks.0.name", regexp.MustCompile("^ovirtmgmt-*")),
+					testAccCheckOvirtDataSourceID("data.ovirt_networks.name_regex_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_networks.name_regex_filtered", "networks.#", "1"),
+					resource.TestCheckResourceAttr("data.ovirt_networks.name_regex_filtered", "networks.0.name", name),
 				),
 			},
 		},
@@ -30,35 +37,27 @@ func TestAccOvirtNetworksDataSource_nameRegexFilter(t *testing.T) {
 }
 
 func TestAccOvirtNetworksDataSource_searchFilter(t *testing.T) {
+	o := testAccFindObjects(t)
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtNetworksDataSourceSearchConfig,
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_networks.search_filtered_network"),
-					resource.TestCheckResourceAttr("data.ovirt_networks.search_filtered_network", "networks.#", "1"),
-					resource.TestCheckResourceAttr("data.ovirt_networks.search_filtered_network", "networks.0.name", "ovirtmgmt-test"),
-				),
-			},
-		},
-	})
-
-}
-
-var testAccCheckOvirtNetworksDataSourceNameRegexConfig = `
-data "ovirt_networks" "name_regex_filtered_network" {
-  name_regex = "^ovirtmgmt-t*"
-}
-`
-
-var testAccCheckOvirtNetworksDataSourceSearchConfig = `
-data "ovirt_networks" "search_filtered_network" {
+				Config: fmt.Sprintf(`
+data "ovirt_networks" "search_filtered" {
   search = {
-    criteria       = "datacenter = Default and name = ovirtmgmt-test"
+    criteria       = "datacenter = %s and name = %s"
     max            = 1
     case_sensitive = false
   }
 }
-`
+`, o.datacenterName, o.networkName),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckOvirtDataSourceID("data.ovirt_networks.search_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_networks.search_filtered", "networks.#", "1"),
+					resource.TestCheckResourceAttr("data.ovirt_networks.search_filtered", "networks.0.name", o.networkName),
+				),
+			},
+		},
+	})
+}

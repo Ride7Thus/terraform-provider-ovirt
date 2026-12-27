@@ -26,6 +26,7 @@ $(shell mkdir -p $(CACHE))
 endif
 endif
 
+comma := ,
 # $(call go,<more flags of the container>) <command>
 go = $(ENGINE) run --rm $(USER_FLAGS) -v $(CURDIR):/work:z -v $(CACHE):/cache -w /work -e HOME=/tmp \
 	-e GOCACHE=/cache/build -e GOMODCACHE=/cache/mod -e "GOFLAGS=$(GOFLAGS)" $(1) $(GO_IMAGE)
@@ -54,9 +55,21 @@ test-examples: mirror ## Validate examples/ with Terraform and OpenTofu
 	$(call cli,$(TERRAFORM_IMAGE)) /work/examples/validate.sh terraform
 	$(call cli,$(TOFU_IMAGE)) /work/examples/validate.sh tofu
 
+# The tests run in the image of the CLI they check, CLI=tofu takes OpenTofu.
+CLI ?= terraform
+CLI_IMAGE = $(if $(filter tofu,$(CLI)),$(TOFU_IMAGE),$(TERRAFORM_IMAGE))
+TESTACC_ENV := TF_ACC=1 TF_ACC_TERRAFORM_PATH=/bin/$(CLI)
+ifeq ($(CLI),tofu)
+TESTACC_ENV := TF_ACC=1 TF_ACC_TERRAFORM_PATH=/usr/local/bin/tofu TF_ACC_PROVIDER_HOST=registry.opentofu.org
+endif
+TESTACC_PASS := OVIRT_URL OVIRT_USERNAME OVIRT_PASSWORD OVIRT_INSECURE OVIRT_CA_BUNDLE \
+	$(filter OVIRT_TEST_%,$(.VARIABLES))
+
 testacc: ## Acceptance tests: they create and remove objects in the engine of OVIRT_URL
-	$(call go,-e TF_ACC=1 -e OVIRT_URL -e OVIRT_USERNAME -e OVIRT_PASSWORD -e OVIRT_INSECURE -e OVIRT_CAFILE \
-		-e OVIRT_CA_BUNDLE) go test ./ovirt -v $(TESTARGS) -timeout 180m
+	$(call go,-e CGO_ENABLED=0) go test -c -o dist/acceptance.test ./ovirt
+	$(ENGINE) run --rm $(ENGINE_ARGS) -v $(CURDIR)/dist:/dist:ro,z -w /tmp $(TESTACC_ENV:%=-e %) $(TESTACC_PASS:%=-e %) \
+		$(if $(OVIRT_CAFILE),-v $(abspath $(OVIRT_CAFILE)):/ca.pem:ro$(comma)z -e OVIRT_CAFILE=/ca.pem) \
+		--entrypoint /dist/acceptance.test $(CLI_IMAGE) -test.v -test.run '$(or $(RUN),^TestAcc)' -test.timeout 180m
 
 build: ## Provider for the platform of the container in dist/
 	$(call go,-e CGO_ENABLED=0) go build -trimpath -ldflags '-s -w' -o dist/terraform-provider-ovirt .

@@ -16,6 +16,10 @@ import (
 )
 
 func TestAccOvirtVnicProfile_basic(t *testing.T) {
+	o := testAccFindObjects(t)
+	// the engine creates a profile with the name of the network itself
+	network := testAccName("net")
+	name := testAccName("profile")
 	var profile ovirtsdk4.VnicProfile
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
@@ -24,19 +28,19 @@ func TestAccOvirtVnicProfile_basic(t *testing.T) {
 		IDRefreshName:     "ovirt_vnic_profile.profile",
 		Steps: []resource.TestStep{
 			{
-				Config: testAccVnicProfileBasic,
+				Config: testAccVnicProfile(o, network, name, false),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtVnicProfileExists("ovirt_vnic_profile.profile", &profile),
-					resource.TestCheckResourceAttr("ovirt_vnic_profile.profile", "name", "testAccOvirtVnicProfileBasic"),
+					resource.TestCheckResourceAttr("ovirt_vnic_profile.profile", "name", name),
 					resource.TestCheckResourceAttr("ovirt_vnic_profile.profile", "migratable", "false"),
 					resource.TestCheckResourceAttr("ovirt_vnic_profile.profile", "port_mirroring", "false"),
 				),
 			},
 			{
-				Config: testAccVnicProfileBasicUpdate,
+				Config: testAccVnicProfile(o, network, name+"-update", true),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtVnicProfileExists("ovirt_vnic_profile.profile", &profile),
-					resource.TestCheckResourceAttr("ovirt_vnic_profile.profile", "name", "testAccOvirtVnicProfileBasicUpdate"),
+					resource.TestCheckResourceAttr("ovirt_vnic_profile.profile", "name", name+"-update"),
 					resource.TestCheckResourceAttr("ovirt_vnic_profile.profile", "migratable", "true"),
 					resource.TestCheckResourceAttr("ovirt_vnic_profile.profile", "port_mirroring", "true"),
 				),
@@ -94,36 +98,13 @@ func testAccCheckOvirtVnicProfileExists(n string, v *ovirtsdk4.VnicProfile) reso
 	}
 }
 
-const testAccVnicProfileBasic = `
-data "ovirt_networks" "ovirtmgmt-test" {
-  search {
-    criteria       = "datacenter = Default and name = ovirtmgmt-test"
-    max            = 1
-    case_sensitive = false
-  }
-}
-
+func testAccVnicProfile(o *testAccObjects, networkName, name string, enabled bool) string {
+	return o.network("network", networkName) + fmt.Sprintf(`
 resource "ovirt_vnic_profile" "profile" {
-  name        	 = "testAccOvirtVnicProfileBasic"
-  network_id  	 = "${data.ovirt_networks.ovirtmgmt-test.networks.0.id}"
-  migratable  	 = false
-  port_mirroring = false
+  name           = "%s"
+  network_id     = ovirt_network.network.id
+  migratable     = %[2]t
+  port_mirroring = %[2]t
 }
-`
-
-const testAccVnicProfileBasicUpdate = `
-data "ovirt_networks" "ovirtmgmt-test" {
-  search {
-    criteria       = "datacenter = Default and name = ovirtmgmt-test"
-    max            = 1
-    case_sensitive = false
-  }
+`, name, enabled)
 }
-
-resource "ovirt_vnic_profile" "profile" {
-  name        	 = "testAccOvirtVnicProfileBasicUpdate"
-  network_id  	 = "${data.ovirt_networks.ovirtmgmt-test.networks.0.id}"
-  migratable  	 = true
-  port_mirroring = true
-}
-`

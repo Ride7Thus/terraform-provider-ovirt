@@ -19,7 +19,14 @@ func TestAccOvirtAuthzsDataSource_nameRegexFilter(t *testing.T) {
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtAuthzsDataSourceNameRegexConfig,
+				Config: `
+data "ovirt_authzs" "name_regex_filtered_authz" {
+  name_regex = "^internal-*"
+  search = {
+    max = 1
+  }
+}
+`,
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtDataSourceID("data.ovirt_authzs.name_regex_filtered_authz"),
 					resource.TestCheckResourceAttr("data.ovirt_authzs.name_regex_filtered_authz", "authzs.#", "1"),
@@ -29,12 +36,3 @@ func TestAccOvirtAuthzsDataSource_nameRegexFilter(t *testing.T) {
 		},
 	})
 }
-
-var testAccCheckOvirtAuthzsDataSourceNameRegexConfig = `
-data "ovirt_authzs" "name_regex_filtered_authz" {
-  name_regex = "^internal-*"
-  search {
-    max = 1
-  }
-}
-`

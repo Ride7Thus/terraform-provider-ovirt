@@ -8,6 +8,7 @@ package ovirt
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -17,8 +18,12 @@ import (
 
 func TestAccOvirtStorageDomain_nfs(t *testing.T) {
 	var sd ovirtsdk4.StorageDomain
-	hostID, dcID := "e92e4a4b-2960-4b28-927b-17d8eb800b98", "5baef02d-033c-0252-0168-0000000001d3"
-	nfsAddr, nfsPath := "10.1.110.18", "/data161"
+	nfsAddr, nfsPath, ok := strings.Cut(testAccSkipUnlessSet(t, envTestNFS)[0], ":")
+	if !ok {
+		t.Fatalf("%s must be <address>:/<path>", envTestNFS)
+	}
+	o := testAccFindObjects(t)
+	name, hostID, dcID := testAccName("sd"), o.hostID, o.datacenterID
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
@@ -26,10 +31,10 @@ func TestAccOvirtStorageDomain_nfs(t *testing.T) {
 		IDRefreshName:     "ovirt_storage_domain.dataNFS",
 		Steps: []resource.TestStep{
 			{
-				Config: testAccStorageDomainNFS(hostID, dcID, nfsAddr, nfsPath),
+				Config: testAccStorageDomainNFS(name, hostID, dcID, nfsAddr, nfsPath),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckStorageDomainExists("ovirt_storage_domain.dataNFS", &sd),
-					resource.TestCheckResourceAttr("ovirt_storage_domain.dataNFS", "name", "testAccOvirtStorageDomainNFS"),
+					resource.TestCheckResourceAttr("ovirt_storage_domain.dataNFS", "name", name),
 					resource.TestCheckResourceAttr("ovirt_storage_domain.dataNFS", "datacenter_id", dcID),
 					resource.TestCheckResourceAttr("ovirt_storage_domain.dataNFS", "nfs.#", "1"),
 					resource.TestCheckResourceAttr("ovirt_storage_domain.dataNFS", "nfs.0.address", nfsAddr),
@@ -89,10 +94,10 @@ func testAccCheckStorageDomainExists(n string, v *ovirtsdk4.StorageDomain) resou
 	}
 }
 
-func testAccStorageDomainNFS(hostID, dcID, nfsAddr, nfsPath string) string {
+func testAccStorageDomainNFS(name, hostID, dcID, nfsAddr, nfsPath string) string {
 	return fmt.Sprintf(`
 resource "ovirt_storage_domain" "dataNFS" {
-  name              = "testAccOvirtStorageDomainNFS"
+  name              = "%s"
   host_id           = "%s"
   type              = "data"
   datacenter_id     = "%s"
@@ -104,5 +109,5 @@ resource "ovirt_storage_domain" "dataNFS" {
     path    = "%s"
   }
 }
-`, hostID, dcID, nfsAddr, nfsPath)
+`, name, hostID, dcID, nfsAddr, nfsPath)
 }

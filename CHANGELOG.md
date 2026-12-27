@@ -1,3 +1,9 @@
+## Unreleased
+
+- Acceptance tests run on any engine: they create what they change and take the rest from `OVIRT_TEST_*`, see README
+- `make testacc` runs them in the image of Terraform or OpenTofu
+- `ovirt_affinity_group` does not write attributes that are not in its schema (AG-2)
+
 ## v5.0.0 (2026-12-27)
 
 The classic provider on current libraries. Resources, data sources and their arguments are unchanged.

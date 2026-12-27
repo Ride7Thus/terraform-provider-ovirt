@@ -65,6 +65,7 @@ Known problems of the provider. Most of them come from the classic code base, a 
 | CL-1 | low | fixed, engine | `ovirt_cluster` shows a change of the attributes that are not configured in every plan. |
 | CL-2 | medium | fixed, engine | A change of `memory_policy_over_commit_percent` alone is refused with "KSM or ballooning must be enabled". |
 | AG-1 | medium | fixed, engine | `ovirt_affinity_group` cannot be imported: the read needs `cluster_id`, the ID of the resource does not have it. |
+| AG-2 | low | fixed, engine | `ovirt_affinity_group` writes `host_enabled` and `vm_enabled` to the state, which are not in the schema. The SDK only logs the error, but panics in acceptance tests. |
 
 ## Provider
 
@@ -73,5 +74,5 @@ Known problems of the provider. Most of them come from the classic code base, a 
 | PRV-1 | medium | fixed, review | `semaphoreProvider` reads its map outside the lock: a data race when several VMs join affinity groups. |
 | PRV-2 | low | open | Resources use the CRUD functions without a context, so Ctrl-C does not interrupt the waits. |
 | PRV-3 | low | open | Data sources get a new random `id` on every read. An output with the whole data source always shows a change. |
-| PRV-4 | medium | open | Most acceptance tests expect objects with fixed UUIDs of somebody's engine and cannot run elsewhere. |
+| PRV-4 | medium | fixed, engine | Most acceptance tests expect objects with fixed UUIDs of somebody's engine and cannot run elsewhere. The tests of `ovirt_host`, `ovirt_storage_domain` and `ovirt_user` are rewritten, but have not run yet. |
 | DOC-1 | low | fixed, review | `root_block_device`, `nic`, `hostcpu_passthrough`, `comment`, `description` of a VM and `disk_profile_id` of a disk are not documented. |

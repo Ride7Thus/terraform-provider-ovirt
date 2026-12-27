@@ -1,6 +1,7 @@
 package ovirt
 
 import (
+	"fmt"
 	"regexp"
 	"testing"
 
@@ -8,17 +9,21 @@ import (
 )
 
 func TestAccOvirtTemplatesDataSource_nameRegexFilter(t *testing.T) {
+	o := testAccFindObjects(t)
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtTemplatesDataSourceNameRegexConfig,
+				Config: fmt.Sprintf(`
+data "ovirt_templates" "name_regex_filtered" {
+  name_regex = %q
+}
+`, "^"+regexp.QuoteMeta(o.templateName)+"$"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_templates.name_regex_filtered_template"),
-					resource.TestCheckResourceAttr("data.ovirt_templates.name_regex_filtered_template", "templates.#", "2"),
-					resource.TestMatchResourceAttr("data.ovirt_templates.name_regex_filtered_template", "templates.0.name", regexp.MustCompile("^centOS*")),
-					resource.TestMatchResourceAttr("data.ovirt_templates.name_regex_filtered_template", "templates.1.name", regexp.MustCompile("^centOS*")),
+					testAccCheckOvirtDataSourceID("data.ovirt_templates.name_regex_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_templates.name_regex_filtered", "templates.#", "1"),
+					resource.TestCheckResourceAttr("data.ovirt_templates.name_regex_filtered", "templates.0.name", o.templateName),
 				),
 			},
 		},
@@ -26,35 +31,27 @@ func TestAccOvirtTemplatesDataSource_nameRegexFilter(t *testing.T) {
 }
 
 func TestAccOvirtTemplatesDataSource_searchFilter(t *testing.T) {
+	o := testAccFindObjects(t)
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtTemplatesDataSourceSearchConfig,
-				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_templates.search_filtered_template"),
-					resource.TestCheckResourceAttr("data.ovirt_templates.search_filtered_template", "templates.#", "1"),
-					resource.TestCheckResourceAttr("data.ovirt_templates.search_filtered_template", "templates.0.name", "centOST"),
-				),
-			},
-		},
-	})
-
-}
-
-var testAccCheckOvirtTemplatesDataSourceNameRegexConfig = `
-data "ovirt_templates" "name_regex_filtered_template" {
-  name_regex = "^centOS*"
-}
-`
-
-var testAccCheckOvirtTemplatesDataSourceSearchConfig = `
-data "ovirt_templates" "search_filtered_template" {
+				Config: fmt.Sprintf(`
+data "ovirt_templates" "search_filtered" {
   search = {
-    criteria       = "name = centOST"
+    criteria       = "name = %s"
     max            = 2
     case_sensitive = false
   }
 }
-`
+`, o.templateName),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckOvirtDataSourceID("data.ovirt_templates.search_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_templates.search_filtered", "templates.#", "1"),
+					resource.TestCheckResourceAttr("data.ovirt_templates.search_filtered", "templates.0.name", o.templateName),
+				),
+			},
+		},
+	})
+}

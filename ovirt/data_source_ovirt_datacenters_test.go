@@ -7,22 +7,29 @@
 package ovirt
 
 import (
+	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
 
 func TestAccOvirtDataCentersDataSource_nameRegexFilter(t *testing.T) {
+	o := testAccFindObjects(t)
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtDataCentersDataSourceNameRegexConfig,
+				Config: fmt.Sprintf(`
+data "ovirt_datacenters" "name_regex_filtered" {
+  name_regex = %q
+}
+`, "^"+regexp.QuoteMeta(o.datacenterName)+"$"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_datacenters.name_regex_filtered_datacenter"),
-					resource.TestCheckResourceAttr("data.ovirt_datacenters.name_regex_filtered_datacenter", "datacenters.#", "1"),
-					resource.TestCheckResourceAttr("data.ovirt_datacenters.name_regex_filtered_datacenter", "datacenters.0.name", "Default"),
+					testAccCheckOvirtDataSourceID("data.ovirt_datacenters.name_regex_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_datacenters.name_regex_filtered", "datacenters.#", "1"),
+					resource.TestCheckResourceAttr("data.ovirt_datacenters.name_regex_filtered", "datacenters.0.name", o.datacenterName),
 				),
 			},
 		},
@@ -30,34 +37,27 @@ func TestAccOvirtDataCentersDataSource_nameRegexFilter(t *testing.T) {
 }
 
 func TestAccOvirtDataCentersDataSource_searchFilter(t *testing.T) {
+	o := testAccFindObjects(t)
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtDataCentersDataSourceSearchConfig,
+				Config: fmt.Sprintf(`
+data "ovirt_datacenters" "search_filtered" {
+  search = {
+    criteria       = "name = %s and status = up and Storage.name = %s"
+    max            = 2
+    case_sensitive = false
+  }
+}
+`, o.datacenterName, o.storageName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_datacenters.search_filtered_datacenter"),
-					resource.TestCheckResourceAttr("data.ovirt_datacenters.search_filtered_datacenter", "datacenters.#", "1"),
-					resource.TestCheckResourceAttr("data.ovirt_datacenters.search_filtered_datacenter", "datacenters.0.name", "Default"),
+					testAccCheckOvirtDataSourceID("data.ovirt_datacenters.search_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_datacenters.search_filtered", "datacenters.#", "1"),
+					resource.TestCheckResourceAttr("data.ovirt_datacenters.search_filtered", "datacenters.0.name", o.datacenterName),
 				),
 			},
 		},
 	})
 }
-
-var testAccCheckOvirtDataCentersDataSourceNameRegexConfig = `
-data "ovirt_datacenters" "name_regex_filtered_datacenter" {
-  name_regex = "^Defa*"
-}
-`
-
-var testAccCheckOvirtDataCentersDataSourceSearchConfig = `
-data "ovirt_datacenters" "search_filtered_datacenter" {
-  search = {
-    criteria       = "name = Default and status = up and Storage.name = data"
-    max            = 2
-    case_sensitive = false
-  }
-}
-`

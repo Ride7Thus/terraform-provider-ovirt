@@ -17,9 +17,8 @@ import (
 
 func TestAccOvirtDisk_basic(t *testing.T) {
 	var disk ovirtsdk4.Disk
-	storageDomainID := "3be288f3-a43a-41fc-9d7d-0e9606dd67f3"
-	quotaID := "1ab0cac2-8200-4e52-9c2d-e636911a7e9b"
-	clusterID := "5b90f237-033c-004f-0234-000000000331"
+	o := testAccFindObjects(t)
+	name := testAccName("disk")
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
@@ -27,21 +26,21 @@ func TestAccOvirtDisk_basic(t *testing.T) {
 		CheckDestroy:      testAccCheckDiskDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccDiskBasic(clusterID, quotaID, storageDomainID),
+				Config: testAccDisk(o, name, name, 2),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtDiskExists("ovirt_disk.disk", &disk),
-					resource.TestCheckResourceAttr("ovirt_disk.disk", "name", "testAccDiskBasic"),
-					resource.TestCheckResourceAttr("ovirt_disk.disk", "alias", "testAccDiskBasic"),
+					resource.TestCheckResourceAttr("ovirt_disk.disk", "name", name),
+					resource.TestCheckResourceAttr("ovirt_disk.disk", "alias", name),
 					resource.TestCheckResourceAttr("ovirt_disk.disk", "size", "2"),
 					resource.TestCheckResourceAttr("ovirt_disk.disk", "format", "cow"),
 				),
 			},
 			{
-				Config: testAccDiskBasicUpdate(clusterID, quotaID, storageDomainID),
+				Config: testAccDisk(o, name, name+"-update", 3),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtDiskExists("ovirt_disk.disk", &disk),
-					resource.TestCheckResourceAttr("ovirt_disk.disk", "name", "testAccDiskBasicUpdate"),
-					resource.TestCheckResourceAttr("ovirt_disk.disk", "alias", "testAccDiskBasicUpdate"),
+					resource.TestCheckResourceAttr("ovirt_disk.disk", "name", name+"-update"),
+					resource.TestCheckResourceAttr("ovirt_disk.disk", "alias", name+"-update"),
 					resource.TestCheckResourceAttr("ovirt_disk.disk", "size", "3"),
 					resource.TestCheckResourceAttr("ovirt_disk.disk", "format", "cow"),
 				),
@@ -53,7 +52,7 @@ func TestAccOvirtDisk_basic(t *testing.T) {
 func testAccCheckDiskDestroy(s *terraform.State) error {
 	conn := testAccProvider.Meta().(*ovirtsdk4.Connection)
 	for _, rs := range s.RootModule().Resources {
-		if rs.Type != "ovirt_disk" {
+		if rs.Type != "ovirt_disk" && rs.Type != "ovirt_image_transfer" {
 			continue
 		}
 		getResp, err := conn.SystemService().DisksService().
@@ -99,53 +98,10 @@ func testAccCheckOvirtDiskExists(n string, v *ovirtsdk4.Disk) resource.TestCheck
 	}
 }
 
-func testAccDiskBasic(clusterID, quotaID, storageDomainID string) string {
-	return fmt.Sprintf(`
-
-resource "ovirt_vm" "vm" {
-  name        = "testAccVM"
-  cluster_id  = "%s"
-  memory 	  = 1024 
-
+func testAccDisk(o *testAccObjects, vmName, diskName string, size int) string {
+	return o.disk("disk", diskName, size) + o.vmDown("vm", vmName, `
   block_device {
-    disk_id   = "${ovirt_disk.disk.id}"
+    disk_id   = ovirt_disk.disk.id
     interface = "virtio"
-  }
-}
-
-resource "ovirt_disk" "disk" {
-  name        	    = "testAccDiskBasic"
-  alias             = "testAccDiskBasic"
-  size              = 2
-  format            = "cow"
-  quota_id          = "%s"
-  storage_domain_id = "%s"
-  sparse            = true
-}
-`, clusterID, quotaID, storageDomainID)
-}
-
-func testAccDiskBasicUpdate(clusterID, quotaID, storageDomainID string) string {
-	return fmt.Sprintf(`
-resource "ovirt_vm" "vm" {
-  name       = "testAccVM"
-  cluster_id = "%s"
-  memory     = 1024
-
-  block_device {
-    disk_id   = "${ovirt_disk.disk.id}"
-    interface = "virtio"
-  }
-}
-
-resource "ovirt_disk" "disk" {
-  name        	    = "testAccDiskBasicUpdate"
-  alias             = "testAccDiskBasicUpdate"
-  size              = 3
-  format            = "cow"
-  quota_id          = "%s"
-  storage_domain_id = "%s"
-  sparse            = true
-}
-`, clusterID, quotaID, storageDomainID)
+  }`)
 }

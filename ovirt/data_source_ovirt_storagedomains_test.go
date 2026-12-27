@@ -7,6 +7,7 @@
 package ovirt
 
 import (
+	"fmt"
 	"regexp"
 	"testing"
 
@@ -14,55 +15,50 @@ import (
 )
 
 func TestAccOvirtStorageDomainsDataSource_nameRegexFilter(t *testing.T) {
+	o := testAccFindObjects(t)
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: TestAccOvirtStorageDomainsDataSourceNameRegexConfig,
+				Config: fmt.Sprintf(`
+data "ovirt_storagedomains" "name_regex_filtered" {
+  name_regex = %q
+}
+`, "^"+regexp.QuoteMeta(o.storageName)+"$"),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_storagedomains.name_regex_filtered_storagedomain"),
-					resource.TestCheckResourceAttr("data.ovirt_storagedomains.name_regex_filtered_storagedomain", "storagedomains.#", "2"),
-					resource.TestMatchResourceAttr("data.ovirt_storagedomains.name_regex_filtered_storagedomain", "storagedomains.0.name", regexp.MustCompile("^DEV_dat.*")),
-					resource.TestMatchResourceAttr("data.ovirt_storagedomains.name_regex_filtered_storagedomain", "storagedomains.1.name", regexp.MustCompile("^MAIN_datastore*")),
+					testAccCheckOvirtDataSourceID("data.ovirt_storagedomains.name_regex_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_storagedomains.name_regex_filtered", "storagedomains.#", "1"),
+					resource.TestCheckResourceAttr("data.ovirt_storagedomains.name_regex_filtered", "storagedomains.0.name", o.storageName),
 				),
 			},
 		},
 	})
-
 }
 
 func TestAccOvirtStorageDomainsDataSource_searchFilter(t *testing.T) {
+	o := testAccFindObjects(t)
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: TestAccOvirtStorageDomainsDataSourceSearchConfig,
+				Config: fmt.Sprintf(`
+data "ovirt_storagedomains" "search_filtered" {
+  search = {
+    criteria       = "status != unattached and name = %s and datacenter = %s"
+    max            = 2
+    case_sensitive = false
+  }
+}
+`, o.storageName, o.datacenterName),
 				Check: resource.ComposeTestCheckFunc(
-					testAccCheckOvirtDataSourceID("data.ovirt_storagedomains.search_filtered_storagedomain"),
-					resource.TestCheckResourceAttr("data.ovirt_storagedomains.search_filtered_storagedomain", "storagedomains.#", "1"),
-					resource.TestCheckResourceAttr("data.ovirt_storagedomains.search_filtered_storagedomain", "storagedomains.0.name", "DS_INTERNAL"),
-					testCheckResourceAttrNotEqual("data.ovirt_storagedomains.search_filtered_storagedomain", "storagedomains.0.external_status", true, ""),
+					testAccCheckOvirtDataSourceID("data.ovirt_storagedomains.search_filtered"),
+					resource.TestCheckResourceAttr("data.ovirt_storagedomains.search_filtered", "storagedomains.#", "1"),
+					resource.TestCheckResourceAttr("data.ovirt_storagedomains.search_filtered", "storagedomains.0.name", o.storageName),
+					testCheckResourceAttrNotEqual("data.ovirt_storagedomains.search_filtered", "storagedomains.0.external_status", true, ""),
 				),
 			},
 		},
 	})
-
 }
-
-var TestAccOvirtStorageDomainsDataSourceNameRegexConfig = `
-data "ovirt_storagedomains" "name_regex_filtered_storagedomain" {
-  name_regex = "^MAIN_dat.*|^DEV_dat.*"
-}
-`
-
-var TestAccOvirtStorageDomainsDataSourceSearchConfig = `
-data "ovirt_storagedomains" "search_filtered_storagedomain" {
-  name_regex = "^DS_*"
-  search = {
-    criteria       = "status != unattached and name = DS_INTERNAL and datacenter = MY_DC"
-    case_sensitive = false
-  }
-}
-`

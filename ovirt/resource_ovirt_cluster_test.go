@@ -8,6 +8,7 @@ package ovirt
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -16,8 +17,8 @@ import (
 )
 
 func TestAccOvirtCluster_basic(t *testing.T) {
-	datacenterID := "5bc08e5b-03ab-0194-03cb-000000000289"
-	networkID := "00000000-0000-0000-0000-000000000009"
+	o := testAccFindObjects(t)
+	name := testAccName("cluster")
 	var cluster ovirtsdk4.Cluster
 	resource.Test(t, resource.TestCase{
 		PreCheck:          func() { testAccPreCheck(t) },
@@ -26,22 +27,21 @@ func TestAccOvirtCluster_basic(t *testing.T) {
 		CheckDestroy:      testAccCheckClusterDestroy,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccClusterBasic(datacenterID, networkID),
+				Config: testAccCluster(o, name, "Desc of cluster"),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtClusterExists("ovirt_cluster.cluster", &cluster),
-					resource.TestCheckResourceAttr("ovirt_cluster.cluster", "name", "testAccOvirtClusterBasic"),
-					resource.TestCheckResourceAttr("ovirt_cluster.cluster", "datacenter_id", datacenterID),
-					resource.TestCheckResourceAttr("ovirt_cluster.cluster", "management_network_id", networkID),
+					resource.TestCheckResourceAttr("ovirt_cluster.cluster", "name", name),
+					resource.TestCheckResourceAttrPair("ovirt_cluster.cluster", "datacenter_id", "ovirt_datacenter.dc", "id"),
+					resource.TestCheckResourceAttrPair("ovirt_cluster.cluster", "management_network_id", "data.ovirt_networks.management", "networks.0.id"),
 				),
 			},
 			{
-				Config: testAccClusterBasicUpdate(datacenterID, networkID),
+				Config: testAccCluster(o, name+"-update", ""),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtClusterExists("ovirt_cluster.cluster", &cluster),
-					resource.TestCheckResourceAttr("ovirt_cluster.cluster", "name", "testAccOvirtClusterBasicUpdate"),
-					resource.TestCheckResourceAttr("ovirt_cluster.cluster", "datacenter_id", datacenterID),
-					resource.TestCheckResourceAttr("ovirt_cluster.cluster", "management_network_id", networkID),
-					// resource.TestCheckNoResourceAttr("ovirt_cluster.cluster", "description"),
+					resource.TestCheckResourceAttr("ovirt_cluster.cluster", "name", name+"-update"),
+					resource.TestCheckResourceAttrPair("ovirt_cluster.cluster", "datacenter_id", "ovirt_datacenter.dc", "id"),
+					resource.TestCheckResourceAttrPair("ovirt_cluster.cluster", "management_network_id", "data.ovirt_networks.management", "networks.0.id"),
 					resource.TestCheckResourceAttr("ovirt_cluster.cluster", "description", ""),
 				),
 			},
@@ -98,37 +98,31 @@ func testAccCheckOvirtClusterExists(n string, v *ovirtsdk4.Cluster) resource.Tes
 	}
 }
 
-func testAccClusterBasic(datacenterID, networkID string) string {
+func testAccCluster(o *testAccObjects, name, description string) string {
 	return fmt.Sprintf(`
-resource "ovirt_cluster" "cluster" {
-  name                              = "testAccOvirtClusterBasic"
-  description                       = "Desc of cluster"
-  datacenter_id                     = "%s"
-  management_network_id             = "%s"
-  memory_policy_over_commit_percent = 100
-  ballooning                        = true
-  gluster                           = true
-  threads_as_cores                  = true
-  cpu_arch                          = "x86_64"
-  cpu_type                          = "Intel SandyBridge Family"
-  compatibility_version             = "4.1"
-}
-`, datacenterID, networkID)
+resource "ovirt_datacenter" "dc" {
+  name  = "%[1]s-dc"
+  local = false
 }
 
-func testAccClusterBasicUpdate(datacenterID, networkID string) string {
-	return fmt.Sprintf(`
+data "ovirt_networks" "management" {
+  search = {
+    criteria = "datacenter = ${ovirt_datacenter.dc.name} and name = ovirtmgmt"
+  }
+}
+
 resource "ovirt_cluster" "cluster" {
-  name                              = "testAccOvirtClusterBasicUpdate"
-  datacenter_id                     = "%s"
-  management_network_id             = "%s"
+  name                              = "%[2]s"
+  description                       = "%[3]s"
+  datacenter_id                     = ovirt_datacenter.dc.id
+  management_network_id             = data.ovirt_networks.management.networks.0.id
   memory_policy_over_commit_percent = 100
   ballooning                        = true
-  gluster                           = true
+  gluster                           = false
   threads_as_cores                  = true
-  cpu_arch                          = "x86_64"
-  cpu_type                          = "Intel SandyBridge Family"
-  compatibility_version             = "4.1"
+  cpu_arch                          = "%[4]s"
+  cpu_type                          = "%[5]s"
+  compatibility_version             = "%[6]s"
 }
-`, datacenterID, networkID)
+`, strings.TrimSuffix(name, "-update"), name, description, o.cpuArch, o.cpuType, o.latestVersion)
 }

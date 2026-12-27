@@ -19,7 +19,14 @@ func TestAccOvirtMacPoolsDataSource_nameRegexFilter(t *testing.T) {
 		ProviderFactories: testAccProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccCheckOvirtMacPoolsDataSourceNameRegexConfig,
+				Config: `
+data "ovirt_mac_pools" "name_regex_filtered_pool" {
+  name_regex = "\\w*efault*"
+  search = {
+    max = 1
+  }
+}
+`,
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckOvirtDataSourceID("data.ovirt_mac_pools.name_regex_filtered_pool"),
 					resource.TestCheckResourceAttr("data.ovirt_mac_pools.name_regex_filtered_pool", "mac_pools.#", "1"),
@@ -29,12 +36,3 @@ func TestAccOvirtMacPoolsDataSource_nameRegexFilter(t *testing.T) {
 		},
 	})
 }
-
-var testAccCheckOvirtMacPoolsDataSourceNameRegexConfig = `
-data "ovirt_mac_pools" "name_regex_filtered_pool" {
-  name_regex = "\\w*efault*"
-  search {
-    max = 1
-  }
-}
-`
