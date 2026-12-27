@@ -1,9 +1,9 @@
-## Unreleased
+## v5.1.0 (2026-12-27)
 
 - Acceptance tests run on any engine: they create what they change and take the rest from `OVIRT_TEST_*`, see README
 - `make testacc` runs them in the image of Terraform or OpenTofu
 - The `id` of a data source is the same as long as its arguments are, so an output with the whole data source no longer
-  changes in every plan (PRV-3)
+  changes in every plan (PRV-3). It changes once after the upgrade
 - `ovirt_vm`: `nics` can exchange their names (VM-15)
 - Ctrl-C interrupts the waits: the operation stops with an error and what was created stays in the state. A VM that is
   being shut down is not powered off then, and an image transfer is canceled (PRV-2)
