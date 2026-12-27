@@ -1,4 +1,4 @@
-## v5.0.0 (unreleased)
+## v5.0.0 (2026-12-27)
 
 The classic provider on current libraries. Resources, data sources and their arguments are unchanged.
 

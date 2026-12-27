@@ -50,19 +50,35 @@ them expect objects of a particular test environment.
 Installing
 ----------
 
-The provider is not in a registry. `make mirror` lays it out the way Terraform and OpenTofu look for local plugins, copy
-the contents of `dist/mirror` to `~/.terraform.d/plugins`:
+The provider is not in a registry. Download the archive for your platform from
+[Releases](https://github.com/Ride7Thus/terraform-provider-ovirt/releases) and put it, without unpacking, into the plugin
+directory of the CLI. The name of the file has to stay as it is:
+
+```sh
+$ VERSION=5.0.0 PLATFORM=linux_amd64
+$ DIR=~/.terraform.d/plugins/registry.terraform.io/ride7thus/ovirt   # Terraform
+$ DIR=~/.terraform.d/plugins/registry.opentofu.org/ride7thus/ovirt   # OpenTofu
+$ mkdir -p $DIR && cd $DIR
+$ curl -fLO https://github.com/Ride7Thus/terraform-provider-ovirt/releases/download/v$VERSION/terraform-provider-ovirt_${VERSION}_$PLATFORM.zip
+```
+
+On Windows the plugin directory is `%APPDATA%\terraform.d\plugins`. `terraform-provider-ovirt_<version>_SHA256SUMS` of the
+release has the checksums; the archives are not signed.
+
+To install a build of your own, copy the result of `make mirror`, it is laid out for both CLIs:
 
 ```sh
 $ mkdir -p ~/.terraform.d/plugins && cp -R dist/mirror/. ~/.terraform.d/plugins/
 ```
 
-or mount it, when the CLI itself runs in a container:
+If the CLI itself runs in a container, mount the plugin directory:
 
 ```sh
-$ docker run --rm -it -v "$PWD/dist/mirror:/root/.terraform.d/plugins:ro" -v "$PWD:/work" -w /work \
+$ docker run --rm -it -v "$HOME/.terraform.d/plugins:/root/.terraform.d/plugins:ro" -v "$PWD:/work" -w /work \
     ghcr.io/opentofu/opentofu:1.13.13 init
 ```
+
+Then name the provider in the configuration:
 
 ```HCL
 terraform {
