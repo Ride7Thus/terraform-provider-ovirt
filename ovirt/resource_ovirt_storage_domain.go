@@ -7,6 +7,7 @@
 package ovirt
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"time"
@@ -19,9 +20,9 @@ import (
 
 func resourceOvirtStorageDomain() *schema.Resource {
 	return &schema.Resource{
-		Create: resourceOvirtStorageDomainCreate,
-		Read:   resourceOvirtStorageDomainRead,
-		Delete: resourceOvirtStorageDomainDelete,
+		CreateWithoutTimeout: withContext(resourceOvirtStorageDomainCreate),
+		Read:                 resourceOvirtStorageDomainRead,
+		DeleteWithoutTimeout: withContext(resourceOvirtStorageDomainDelete),
 		Importer: &schema.ResourceImporter{
 			State: schema.ImportStatePassthrough,
 		},
@@ -114,7 +115,7 @@ func resourceOvirtStorageDomain() *schema.Resource {
 	}
 }
 
-func resourceOvirtStorageDomainCreate(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtStorageDomainCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
 	// Currently only nfs and localfs type of storage are supported
@@ -204,7 +205,7 @@ func resourceOvirtStorageDomainCreate(d *schema.ResourceData, meta interface{}) 
 		Delay:      10 * time.Second,
 		MinTimeout: 3 * time.Second,
 	}
-	_, err = activeStateConf.WaitForState()
+	_, err = activeStateConf.WaitForStateContext(ctx)
 	if err != nil {
 		log.Printf("[DEBUG] Error waiting for StorageDomain (%s) to become active: %s", d.Id(), err)
 		return err
@@ -251,7 +252,7 @@ func resourceOvirtStorageDomainRead(d *schema.ResourceData, meta interface{}) er
 	return nil
 }
 
-func resourceOvirtStorageDomainDelete(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtStorageDomainDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
 	dcID, err := findAttachedDatacenterByStorageDomain(conn, d.Id())
@@ -267,7 +268,7 @@ func resourceOvirtStorageDomainDelete(d *schema.ResourceData, meta interface{}) 
 	if dcID != "" {
 		log.Printf("[DEBUG] Do maintenance for StorageDomain (%s) in Datacenter (%s)", d.Id(), dcID)
 		// Maintain it
-		err := maintenanceOvirtStorageDomain(conn, dcID, d.Id())
+		err := maintenanceOvirtStorageDomain(ctx, conn, dcID, d.Id())
 		if err != nil {
 			if _, ok := err.(*ovirtsdk4.NotFoundError); ok {
 				d.SetId("")
@@ -277,7 +278,7 @@ func resourceOvirtStorageDomainDelete(d *schema.ResourceData, meta interface{}) 
 		}
 		log.Printf("[DEBUG] Dettach StorageDomain (%s) from Datacenter (%s)", d.Id(), dcID)
 		// Unattach it
-		err = unAttachedOvirtStorageDomain(conn, dcID, d.Id())
+		err = unAttachedOvirtStorageDomain(ctx, conn, dcID, d.Id())
 		if err != nil {
 			return err
 		}
@@ -421,7 +422,7 @@ func flattenOvirtHostStorage(configured *ovirtsdk4.HostStorage) []map[string]int
 	return attrs
 }
 
-func maintenanceOvirtStorageDomain(conn *ovirtsdk4.Connection, attachedDcID, sdID string) error {
+func maintenanceOvirtStorageDomain(ctx context.Context, conn *ovirtsdk4.Connection, attachedDcID, sdID string) error {
 	var dcID = attachedDcID
 	if dcID == "" {
 		var err error
@@ -465,7 +466,7 @@ func maintenanceOvirtStorageDomain(conn *ovirtsdk4.Connection, attachedDcID, sdI
 		Delay:      10 * time.Second,
 		MinTimeout: 3 * time.Second,
 	}
-	_, err = maintenanceStateConf.WaitForState()
+	_, err = maintenanceStateConf.WaitForStateContext(ctx)
 	if err != nil {
 		log.Printf("[DEBUG] Error waiting for StorageDomain (%s) to become maintenance: %s", sdID, err)
 		return err
@@ -474,7 +475,7 @@ func maintenanceOvirtStorageDomain(conn *ovirtsdk4.Connection, attachedDcID, sdI
 	return nil
 }
 
-func unAttachedOvirtStorageDomain(conn *ovirtsdk4.Connection, attachedDcID, sdID string) error {
+func unAttachedOvirtStorageDomain(ctx context.Context, conn *ovirtsdk4.Connection, attachedDcID, sdID string) error {
 	var dcID = attachedDcID
 	if dcID == "" {
 		var err error
@@ -506,7 +507,7 @@ func unAttachedOvirtStorageDomain(conn *ovirtsdk4.Connection, attachedDcID, sdID
 	if resp.MustStorageDomain().MustStatus() == ovirtsdk4.STORAGEDOMAINSTATUS_MAINTENANCE {
 		attachedSdService.Remove().Send()
 		log.Printf("[DEBUG] Wait for StorageDomain (%s) to be unattached", sdID)
-		return retry.Retry(5*time.Minute, func() *retry.RetryError {
+		return retry.RetryContext(ctx, 5*time.Minute, func() *retry.RetryError {
 			_, err := attachedSdService.Get().Send()
 			if err != nil {
 				if _, ok := err.(*ovirtsdk4.NotFoundError); ok {

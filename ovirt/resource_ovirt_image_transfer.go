@@ -29,9 +29,9 @@ const BufferSize = 50 * 1048576 // 50MiB
 
 func resourceOvirtImageTransfer(c *providerContext) *schema.Resource {
 	return &schema.Resource{
-		Create: c.resourceOvirtImageTransferCreate,
-		Read:   resourceOvirtImageTransferRead,
-		Delete: resourceOvirtImageTransferDelete,
+		CreateWithoutTimeout: withContext(c.resourceOvirtImageTransferCreate),
+		Read:                 resourceOvirtImageTransferRead,
+		DeleteWithoutTimeout: withContext(resourceOvirtImageTransferDelete),
 		Importer: &schema.ResourceImporter{
 			State: schema.ImportStatePassthrough,
 		},
@@ -77,14 +77,14 @@ func resourceOvirtImageTransfer(c *providerContext) *schema.Resource {
 	}
 }
 
-func (c *providerContext) resourceOvirtImageTransferCreate(d *schema.ResourceData, meta interface{}) error {
+func (c *providerContext) resourceOvirtImageTransferCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
 	alias := d.Get("alias").(string)
 	domainID := d.Get("storage_domain_id").(string)
 	correlationID := fmt.Sprintf("image_transfer_%s", alias)
 
-	image, err := openSourceImage(d.Get("source_url").(string))
+	image, err := openSourceImage(ctx, d.Get("source_url").(string))
 	if err != nil {
 		return fmt.Errorf("failed preparing the image for transfer: %w", err)
 	}
@@ -115,12 +115,12 @@ func (c *providerContext) resourceOvirtImageTransferCreate(d *schema.ResourceDat
 	// From now on a failure leaves a tainted resource, so the disk is not lost.
 	d.SetId(addResp.MustDisk().MustId())
 
-	if err := waitForDiskOK(conn, d.Id(), d.Timeout(schema.TimeoutCreate)); err != nil {
+	if err := waitForDiskOK(ctx, conn, d.Id(), d.Timeout(schema.TimeoutCreate)); err != nil {
 		return err
 	}
 
 	log.Printf("[DEBUG] Starting a transfer for disk %s", d.Id())
-	if err := c.uploadToDisk(conn, image, d.Id(), correlationID, d.Timeout(schema.TimeoutCreate)); err != nil {
+	if err := c.uploadToDisk(ctx, conn, image, d.Id(), correlationID, d.Timeout(schema.TimeoutCreate)); err != nil {
 		return err
 	}
 
@@ -132,10 +132,10 @@ func (c *providerContext) resourceOvirtImageTransferCreate(d *schema.ResourceDat
 		Delay:      10 * time.Second,
 		MinTimeout: 15 * time.Second,
 	}
-	if _, err := jobFinishedConf.WaitForState(); err != nil {
+	if _, err := jobFinishedConf.WaitForStateContext(ctx); err != nil {
 		return fmt.Errorf("failed to wait for the jobs of the upload to disk %s: %w", d.Id(), err)
 	}
-	if err := waitForDiskOK(conn, d.Id(), d.Timeout(schema.TimeoutCreate)); err != nil {
+	if err := waitForDiskOK(ctx, conn, d.Id(), d.Timeout(schema.TimeoutCreate)); err != nil {
 		return err
 	}
 
@@ -144,7 +144,7 @@ func (c *providerContext) resourceOvirtImageTransferCreate(d *schema.ResourceDat
 
 // waitForDiskOK waits until the disk is usable. The engine removes the disk of a
 // failed upload, which is an error as well.
-func waitForDiskOK(conn *ovirtsdk4.Connection, diskID string, timeout time.Duration) error {
+func waitForDiskOK(ctx context.Context, conn *ovirtsdk4.Connection, diskID string, timeout time.Duration) error {
 	stateConf := &retry.StateChangeConf{
 		Pending:    []string{string(ovirtsdk4.DISKSTATUS_LOCKED)},
 		Target:     []string{string(ovirtsdk4.DISKSTATUS_OK)},
@@ -152,7 +152,7 @@ func waitForDiskOK(conn *ovirtsdk4.Connection, diskID string, timeout time.Durat
 		Timeout:    timeout,
 		MinTimeout: 3 * time.Second,
 	}
-	if _, err := stateConf.WaitForState(); err != nil {
+	if _, err := stateConf.WaitForStateContext(ctx); err != nil {
 		return fmt.Errorf("failed to wait for disk %s to become OK: %w", diskID, err)
 	}
 	return nil
@@ -160,7 +160,7 @@ func waitForDiskOK(conn *ovirtsdk4.Connection, diskID string, timeout time.Durat
 
 // uploadToDisk uploads the image to the disk and finishes the transfer. If the
 // upload fails, the transfer is canceled.
-func (c *providerContext) uploadToDisk(conn *ovirtsdk4.Connection, image *sourceImage, diskID, correlationID string, timeout time.Duration) error {
+func (c *providerContext) uploadToDisk(ctx context.Context, conn *ovirtsdk4.Connection, image *sourceImage, diskID, correlationID string, timeout time.Duration) error {
 	transfersService := conn.SystemService().ImageTransfersService()
 	addResp, err := transfersService.Add().
 		ImageTransfer(ovirtsdk4.NewImageTransferBuilder().
@@ -182,31 +182,38 @@ func (c *providerContext) uploadToDisk(conn *ovirtsdk4.Connection, image *source
 			Timeout:    timeout,
 			MinTimeout: 3 * time.Second,
 		}
-		transfer, err := transferringConf.WaitForState()
+		transfer, err := transferringConf.WaitForStateContext(ctx)
 		if err != nil {
 			return fmt.Errorf("failed to wait for the start of image transfer %s: %w", transferID, err)
 		}
 		client := &http.Client{Transport: &http.Transport{TLSClientConfig: c.tlsConfig}}
 		defer client.CloseIdleConnections()
-		uploadURL, err := detectUploadURL(client, transfer.(*ovirtsdk4.ImageTransfer))
+		uploadURL, err := detectUploadURL(ctx, client, transfer.(*ovirtsdk4.ImageTransfer))
 		if err != nil {
 			return err
 		}
-		return putImage(client, uploadURL, image)
+		return putImage(ctx, client, uploadURL, image)
 	}()
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
 	if err != nil {
 		log.Printf("[WARN] Upload to disk %s failed, canceling the image transfer: %s", diskID, err)
-		cancelImageTransfer(ctx, transferService, correlationID)
+		// The transfer has to be canceled after an interruption as well, but the
+		// user does not wait for long then.
+		if ctx.Err() != nil {
+			timeout = min(timeout, time.Minute)
+		}
+		cancelCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer stop()
+		cancelImageTransfer(cancelCtx, transferService, correlationID)
 		return err
 	}
+	ctx, stop := context.WithTimeout(ctx, timeout)
+	defer stop()
 	return finalizeImageTransfer(ctx, conn, transferService, diskID)
 }
 
-func putImage(client *http.Client, uploadURL string, image *sourceImage) error {
-	request, err := http.NewRequest(http.MethodPut, uploadURL, bufio.NewReaderSize(image.file, BufferSize))
+func putImage(ctx context.Context, client *http.Client, uploadURL string, image *sourceImage) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPut, uploadURL, bufio.NewReaderSize(image.file, BufferSize))
 	if err != nil {
 		return err
 	}
@@ -256,7 +263,7 @@ func finalizeImageTransfer(
 		log.Printf("Waiting for disk to become OK...")
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("timeout while waiting for disk to become OK")
+			return fmt.Errorf("stopped waiting for disk %s to become OK: %w", diskID, ctx.Err())
 		case <-time.After(time.Second * 5):
 		}
 		req, err := conn.SystemService().DisksService().DiskService(diskID).Get().Send()
@@ -310,7 +317,7 @@ func waitForImageTransferState(
 		log.Printf("Waiting for image transfer to enter finished state...")
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("timeout while trying to finalize transfer")
+			return fmt.Errorf("stopped waiting for the image transfer to enter %s: %w", waitForPhase, ctx.Err())
 		case <-time.After(time.Second * 5):
 		}
 		req, err := transferService.Get().Send()
@@ -348,7 +355,7 @@ func waitForImageTransferState(
 
 // detectUploadURL finds the endpoint of ovirt-imageio that answers: the one on the
 // host if it is reachable, otherwise the proxy on the engine.
-func detectUploadURL(client *http.Client, transfer *ovirtsdk4.ImageTransfer) (string, error) {
+func detectUploadURL(ctx context.Context, client *http.Client, transfer *ovirtsdk4.ImageTransfer) (string, error) {
 	probe := *client
 	probe.Timeout = 30 * time.Second
 
@@ -362,7 +369,7 @@ func detectUploadURL(client *http.Client, transfer *ovirtsdk4.ImageTransfer) (st
 	var failures []error
 	for _, u := range urls {
 		err := func() error {
-			request, err := http.NewRequest(http.MethodOptions, u, nil)
+			request, err := http.NewRequestWithContext(ctx, http.MethodOptions, u, nil)
 			if err != nil {
 				return err
 			}
@@ -419,13 +426,13 @@ func resourceOvirtImageTransferRead(d *schema.ResourceData, meta interface{}) er
 	return nil
 }
 
-func resourceOvirtImageTransferDelete(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtImageTransferDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 	diskService := conn.SystemService().
 		DisksService().
 		DiskService(d.Id())
 
-	return retry.Retry(2*time.Minute, func() *retry.RetryError {
+	return retry.RetryContext(ctx, 2*time.Minute, func() *retry.RetryError {
 		log.Printf("[DEBUG] Now to remove Disk (%s)", d.Id())
 		_, e := diskService.Remove().Send()
 		if e != nil {
@@ -482,7 +489,7 @@ func (i *sourceImage) Close() {
 
 // openSourceImage opens a local image, given as a path or a file:// URL, or
 // downloads a remote one.
-func openSourceImage(source string) (image *sourceImage, err error) {
+func openSourceImage(ctx context.Context, source string) (image *sourceImage, err error) {
 	image = &sourceImage{}
 	switch {
 	case strings.HasPrefix(source, "file://"):
@@ -499,7 +506,7 @@ func openSourceImage(source string) (image *sourceImage, err error) {
 			return nil, err
 		}
 	default:
-		if image.file, err = downloadImage(source); err != nil {
+		if image.file, err = downloadImage(ctx, source); err != nil {
 			return nil, err
 		}
 		image.temporary = true
@@ -511,8 +518,12 @@ func openSourceImage(source string) (image *sourceImage, err error) {
 	return image, nil
 }
 
-func downloadImage(source string) (*os.File, error) {
-	resp, err := http.Get(source)
+func downloadImage(ctx context.Context, source string) (*os.File, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(request)
 	if err != nil {
 		return nil, err
 	}

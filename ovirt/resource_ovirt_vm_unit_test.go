@@ -1,9 +1,19 @@
 package ovirt
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path"
 	"reflect"
+	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
 func TestExtendedDiskSize(t *testing.T) {
@@ -129,5 +139,50 @@ func TestPlanNicRenames(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An interruption must neither wait for the VM nor power it off.
+func TestVMPowerSeqInterrupted(t *testing.T) {
+	ctx, interrupt := context.WithCancel(t.Context())
+	defer interrupt()
+	var mu sync.Mutex
+	var actions []string
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/sso/"):
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"access_token":"token"}`)
+		case r.Method == http.MethodPost:
+			mu.Lock()
+			actions = append(actions, path.Base(r.URL.Path))
+			mu.Unlock()
+			interrupt()
+			w.Header().Set("Content-Type", "application/xml")
+			fmt.Fprint(w, `<action><status>complete</status></action>`)
+		default:
+			w.Header().Set("Content-Type", "application/xml")
+			fmt.Fprint(w, `<vm id="1"><status>up</status></vm>`)
+		}
+	}))
+	defer engine.Close()
+	conn, err := ovirtsdk4.NewConnectionBuilder().URL(engine.URL + "/ovirt-engine/api").
+		Username("admin@internal").Password("password").Insecure(true).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	err = vmPowerSeqStart(ctx, conn, "1", vmGaranteeShutdown, 10*time.Minute)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("got error %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("the wait ended after %s", elapsed)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(actions) != 1 || actions[0] != "shutdown" {
+		t.Errorf("got actions %v, want only shutdown", actions)
 	}
 }

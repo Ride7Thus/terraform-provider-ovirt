@@ -1,6 +1,7 @@
 package ovirt
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"time"
@@ -12,9 +13,9 @@ import (
 
 func resourceOvirtSnapshot() *schema.Resource {
 	return &schema.Resource{
-		Create: resourceOvirtSnapshotCreate,
-		Read:   resourceOvirtSnapshotRead,
-		Delete: resourceOvirtSnapshotDelete,
+		CreateWithoutTimeout: withContext(resourceOvirtSnapshotCreate),
+		Read:                 resourceOvirtSnapshotRead,
+		DeleteWithoutTimeout: withContext(resourceOvirtSnapshotDelete),
 		Importer: &schema.ResourceImporter{
 			State: schema.ImportStatePassthrough,
 		},
@@ -59,7 +60,7 @@ func resourceOvirtSnapshot() *schema.Resource {
 	}
 }
 
-func resourceOvirtSnapshotCreate(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtSnapshotCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 	builder := ovirtsdk4.NewSnapshotBuilder()
 
@@ -90,7 +91,7 @@ func resourceOvirtSnapshotCreate(d *schema.ResourceData, meta interface{}) error
 		Delay:      10 * time.Second,
 		MinTimeout: 3 * time.Second,
 	}
-	_, err = okStateConf.WaitForState()
+	_, err = okStateConf.WaitForStateContext(ctx)
 	if err != nil {
 		log.Printf("[DEBUG] Failed to wait for Snapshot (%s) to become OK: %s", d.Id(), err)
 		return err
@@ -135,7 +136,7 @@ func resourceOvirtSnapshotRead(d *schema.ResourceData, meta interface{}) error {
 	return nil
 }
 
-func resourceOvirtSnapshotDelete(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtSnapshotDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 	parts, err := parseResourceID(d.Id(), 2)
 	if err != nil {
@@ -149,7 +150,7 @@ func resourceOvirtSnapshotDelete(d *schema.ResourceData, meta interface{}) error
 		SnapshotsService().
 		SnapshotService(snapshotID)
 
-	return retry.Retry(d.Timeout(schema.TimeoutDelete), func() *retry.RetryError {
+	return retry.RetryContext(ctx, d.Timeout(schema.TimeoutDelete), func() *retry.RetryError {
 		log.Printf("[DEBUG] Now to remove Snapshot (%s)", d.Id())
 		_, err := snapshotService.Remove().Send()
 		if err != nil {

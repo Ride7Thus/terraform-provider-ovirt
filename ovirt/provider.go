@@ -8,6 +8,7 @@
 package ovirt
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -202,7 +203,8 @@ type semaphoreProvider struct {
 	semaphores map[string]chan struct{}
 }
 
-func (s *semaphoreProvider) Lock(semName string, capacity uint) {
+// Lock waits for the semaphore until the context is done.
+func (s *semaphoreProvider) Lock(ctx context.Context, semName string, capacity uint) error {
 	if capacity < 1 {
 		panic(fmt.Sprintf("Invalid semaphoreProvider capacity %d for sem %s", capacity, semName))
 	}
@@ -213,7 +215,12 @@ func (s *semaphoreProvider) Lock(semName string, capacity uint) {
 		s.semaphores[semName] = sem
 	}
 	s.lock.Unlock()
-	sem <- struct{}{}
+	select {
+	case sem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *semaphoreProvider) Unlock(semName string) {

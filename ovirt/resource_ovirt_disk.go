@@ -8,6 +8,7 @@
 package ovirt
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"math"
@@ -21,10 +22,10 @@ import (
 
 func resourceOvirtDisk() *schema.Resource {
 	return &schema.Resource{
-		Create: resourceOvirtDiskCreate,
-		Read:   resourceOvirtDiskRead,
-		Update: resourceOvirtDiskUpdate,
-		Delete: resourceOvirtDiskDelete,
+		CreateWithoutTimeout: withContext(resourceOvirtDiskCreate),
+		Read:                 resourceOvirtDiskRead,
+		UpdateWithoutTimeout: withContext(resourceOvirtDiskUpdate),
+		DeleteWithoutTimeout: withContext(resourceOvirtDiskDelete),
 		Importer: &schema.ResourceImporter{
 			State: schema.ImportStatePassthrough,
 		},
@@ -95,7 +96,7 @@ func resourceOvirtDisk() *schema.Resource {
 	}
 }
 
-func resourceOvirtDiskCreate(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtDiskCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
 	diskBuilder := ovirtsdk4.NewDiskBuilder().
@@ -148,7 +149,7 @@ func resourceOvirtDiskCreate(d *schema.ResourceData, meta interface{}) error {
 		Delay:      10 * time.Second,
 		MinTimeout: 3 * time.Second,
 	}
-	_, err = okStateConf.WaitForState()
+	_, err = okStateConf.WaitForStateContext(ctx)
 	if err != nil {
 		log.Printf("[DEBUG] Failed to wait for Disk (%s) to become OK: %s", d.Id(), err)
 		return err
@@ -157,7 +158,7 @@ func resourceOvirtDiskCreate(d *schema.ResourceData, meta interface{}) error {
 	return resourceOvirtDiskRead(d, meta)
 }
 
-func resourceOvirtDiskUpdate(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtDiskUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
 	vml, err := getAttachedVMsOfDisk(d.Id(), meta)
@@ -230,7 +231,7 @@ func resourceOvirtDiskUpdate(d *schema.ResourceData, meta interface{}) error {
 			Delay:      10 * time.Second,
 			MinTimeout: 3 * time.Second,
 		}
-		_, err = okStateConf.WaitForState()
+		_, err = okStateConf.WaitForStateContext(ctx)
 		if err != nil {
 			log.Printf("[DEBUG] Failed to wait for Disk (%s) to become OK: %s", d.Id(), err)
 			return err
@@ -284,13 +285,13 @@ func resourceOvirtDiskRead(d *schema.ResourceData, meta interface{}) error {
 	return nil
 }
 
-func resourceOvirtDiskDelete(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtDiskDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 	diskService := conn.SystemService().
 		DisksService().
 		DiskService(d.Id())
 
-	return retry.Retry(2*time.Minute, func() *retry.RetryError {
+	return retry.RetryContext(ctx, 2*time.Minute, func() *retry.RetryError {
 		log.Printf("[DEBUG] Now to remove Disk (%s)", d.Id())
 		_, e := diskService.Remove().Send()
 		if e != nil {

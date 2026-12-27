@@ -8,11 +8,13 @@ package ovirt
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
@@ -87,4 +89,14 @@ func convInterfaceArrToStringArr(arr []interface{}) ([]string, error) {
 func isNotFound(err error) bool {
 	var notFound *ovirtsdk4.NotFoundError
 	return errors.As(err, &notFound)
+}
+
+// withContext adapts a function that waits for the engine. The context is canceled
+// when the user interrupts Terraform. It goes to the ...WithoutTimeout fields: the
+// ...Context ones limit the whole operation to the timeout of the resource, which
+// here is the timeout of every single wait.
+func withContext(f func(context.Context, *schema.ResourceData, interface{}) error) func(context.Context, *schema.ResourceData, interface{}) diag.Diagnostics {
+	return func(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+		return diag.FromErr(f(ctx, d, meta))
+	}
 }

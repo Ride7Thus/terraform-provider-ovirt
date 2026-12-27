@@ -5,6 +5,9 @@
 - The `id` of a data source is the same as long as its arguments are, so an output with the whole data source no longer
   changes in every plan (PRV-3)
 - `ovirt_vm`: `nics` can exchange their names (VM-15)
+- Ctrl-C interrupts the waits: the operation stops with an error and what was created stays in the state. A VM that is
+  being shut down is not powered off then, and an image transfer is canceled (PRV-2)
+- `ovirt_vm`: a failed update does not save the new values in the state
 - `ovirt_affinity_group` does not write attributes that are not in its schema (AG-2)
 
 ## v5.0.0 (2026-12-27)

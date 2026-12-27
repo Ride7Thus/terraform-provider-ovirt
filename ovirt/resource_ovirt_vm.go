@@ -8,6 +8,7 @@
 package ovirt
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -37,10 +38,10 @@ const (
 
 func resourceOvirtVM(c *providerContext) *schema.Resource {
 	return &schema.Resource{
-		Create: c.resourceOvirtVMCreate,
-		Read:   resourceOvirtVMRead,
-		Update: resourceOvirtVMUpdate,
-		Delete: resourceOvirtVMDelete,
+		CreateWithoutTimeout: withContext(c.resourceOvirtVMCreate),
+		Read:                 resourceOvirtVMRead,
+		UpdateWithoutTimeout: withContext(resourceOvirtVMUpdate),
+		DeleteWithoutTimeout: withContext(resourceOvirtVMDelete),
 
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(10 * time.Minute),
@@ -513,7 +514,7 @@ var vmOnlyShutdown = []string{"check_down", "shutdown", "check_down", "exit"}
 var vmForcePoweroff = []string{"check_down", "stop", "check_down", "exit"}
 var vmStart = []string{"check_up", "start", "check_up", "exit"}
 
-func vmPowerSeqStart(conn *ovirtsdk4.Connection, vmID string, seq PowerSeq, timeout time.Duration) (err error) {
+func vmPowerSeqStart(ctx context.Context, conn *ovirtsdk4.Connection, vmID string, seq PowerSeq, timeout time.Duration) (err error) {
 	var Vm *ovirtsdk4.Vm
 	vmService := conn.SystemService().VmsService().VmService(vmID)
 
@@ -554,10 +555,14 @@ loop:
 				} else {
 					downStateConf.Refresh = VMStateRefreshFunc(conn, vmID)
 				}
-				if _, err = downStateConf.WaitForState(); err == nil {
+				if _, err = downStateConf.WaitForStateContext(ctx); err == nil {
 					break loop
 				} else {
 					log.Printf("[DEBUG] Failed to wait for VM (%s) to become down after %s: %s", vmID, seq[i-1], err)
+					if ctx.Err() != nil {
+						// interrupted by the user, that is no reason to power the VM off
+						return fmt.Errorf("stopped waiting for VM (%s) to be down: %w", vmID, ctx.Err())
+					}
 				}
 			} else {
 				err = fmt.Errorf("error %s VM (%s) before action: %w", seq[i-1], vmID, err)
@@ -569,10 +574,13 @@ loop:
 					break loop
 				}
 			} else if err == nil {
-				if _, err = upStateConf.WaitForState(); err == nil {
+				if _, err = upStateConf.WaitForStateContext(ctx); err == nil {
 					break loop
 				} else {
 					log.Printf("[DEBUG] Failed to wait for VM (%s) to become up after %s: %s", vmID, seq[i-1], err)
+					if ctx.Err() != nil {
+						return fmt.Errorf("stopped waiting for VM (%s) to be up: %w", vmID, ctx.Err())
+					}
 				}
 			} else {
 				err = fmt.Errorf("error %s VM (%s) before action: %w", seq[i-1], vmID, err)
@@ -618,7 +626,7 @@ func AnyTrue(array []bool) bool {
 	return false
 }
 
-func (c *providerContext) resourceOvirtVMCreate(d *schema.ResourceData, meta interface{}) error {
+func (c *providerContext) resourceOvirtVMCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
 	// template with disks attached is conflicted with block_device
@@ -990,7 +998,7 @@ func (c *providerContext) resourceOvirtVMCreate(d *schema.ResourceData, meta int
 		Delay:      10 * time.Second,
 		MinTimeout: 3 * time.Second,
 	}
-	_, err = downStateConf.WaitForState()
+	_, err = downStateConf.WaitForStateContext(ctx)
 	if err != nil {
 		log.Printf("[DEBUG] Failed to wait for VM (%s) to become down: %s", d.Id(), err)
 		return err
@@ -1032,7 +1040,7 @@ func (c *providerContext) resourceOvirtVMCreate(d *schema.ResourceData, meta int
 	// Do attach disks
 	if blockDeviceOk {
 		log.Printf("[DEBUG] Attach disk specified by block_device to VM (%s)", d.Id())
-		err = ovirtAttachDisks(blockDevice.([]interface{}), d.Id(), meta)
+		err = ovirtAttachDisks(ctx, blockDevice.([]interface{}), d.Id(), meta)
 		if err != nil {
 			return err
 		}
@@ -1048,7 +1056,7 @@ func (c *providerContext) resourceOvirtVMCreate(d *schema.ResourceData, meta int
 		if err != nil {
 			return err
 		}
-		err = c.addVmToAffinityGroups(conn, newVM, clusterId, ag)
+		err = c.addVmToAffinityGroups(ctx, conn, newVM, clusterId, ag)
 		if err != nil {
 			return err
 		}
@@ -1056,7 +1064,7 @@ func (c *providerContext) resourceOvirtVMCreate(d *schema.ResourceData, meta int
 
 	if _, rootblockDeviceOk := d.GetOk("root_block_device"); rootblockDeviceOk {
 		log.Printf("[DEBUG] Update root disk params")
-		err = ovirtModifyRootDevice(d, meta)
+		err = ovirtModifyRootDevice(ctx, d, meta)
 		if err != nil {
 			return err
 		}
@@ -1082,7 +1090,7 @@ func (c *providerContext) resourceOvirtVMCreate(d *schema.ResourceData, meta int
 			Delay:      10 * time.Second,
 			MinTimeout: 3 * time.Second,
 		}
-		_, err = upStateConf.WaitForState()
+		_, err = upStateConf.WaitForStateContext(ctx)
 		if err != nil {
 			log.Printf("[DEBUG] Error waiting for VM (%s) to become up: %s", d.Id(), err)
 			return err
@@ -1175,7 +1183,9 @@ func versionCompare(v *ovirtsdk4.Version, other *ovirtsdk4.Version) (int64, erro
 	return result, nil
 }
 
-func resourceOvirtVMUpdate(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtVMUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
+	// If the update fails or is interrupted, the state keeps the old values.
+	d.Partial(true)
 	conn := meta.(*ovirtsdk4.Connection)
 	vmService := conn.SystemService().VmsService().VmService(d.Id())
 	vmBuilder := ovirtsdk4.NewVmBuilder()
@@ -1197,7 +1207,7 @@ func resourceOvirtVMUpdate(d *schema.ResourceData, meta interface{}) error {
 		}
 		if getVMResp.MustVm().MustStatus() != ovirtsdk4.VMSTATUS_DOWN {
 			startAfterUpdate = true
-			if err := vmPowerSeqStart(conn, d.Id(), vmOnlyShutdown, d.Timeout(schema.TimeoutUpdate)); err != nil {
+			if err := vmPowerSeqStart(ctx, conn, d.Id(), vmOnlyShutdown, d.Timeout(schema.TimeoutUpdate)); err != nil {
 				return fmt.Errorf("error to shutdown VM %s for apply changes: %w", d.Id(), err)
 			}
 		}
@@ -1344,7 +1354,7 @@ func resourceOvirtVMUpdate(d *schema.ResourceData, meta interface{}) error {
 
 	if d.HasChange("root_block_device.0") && !d.IsNewResource() {
 		log.Printf("[DEBUG] Update root disk params")
-		err = ovirtModifyRootDevice(d, meta)
+		err = ovirtModifyRootDevice(ctx, d, meta)
 		if err != nil {
 			return err
 		}
@@ -1381,7 +1391,7 @@ func resourceOvirtVMUpdate(d *schema.ResourceData, meta interface{}) error {
 			Delay:      10 * time.Second,
 			MinTimeout: 3 * time.Second,
 		}
-		_, err = desiredStateConf.WaitForState()
+		_, err = desiredStateConf.WaitForStateContext(ctx)
 		if err != nil {
 			log.Printf("[DEBUG] Error waiting for VM (%s) to become %s: %s", d.Id(), vm_status, err)
 			return err
@@ -1422,7 +1432,7 @@ func resourceOvirtVMUpdate(d *schema.ResourceData, meta interface{}) error {
 
 	d.Partial(false)
 	if startAfterUpdate && !(d.HasChange("status") && status == "down") {
-		if err := vmPowerSeqStart(conn, d.Id(), vmStart, d.Timeout(schema.TimeoutUpdate)); err != nil {
+		if err := vmPowerSeqStart(ctx, conn, d.Id(), vmStart, d.Timeout(schema.TimeoutUpdate)); err != nil {
 			return fmt.Errorf("error to up VM %s after apply changes: %w", d.Id(), err)
 		}
 	}
@@ -1706,7 +1716,7 @@ func convertOS(os *ovirtsdk4.OperatingSystem) ([]map[string]interface{}, error) 
 	return operatingSystems, nil
 }
 
-func resourceOvirtVMDelete(d *schema.ResourceData, meta interface{}) error {
+func resourceOvirtVMDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 
 	vmService := conn.SystemService().VmsService().VmService(d.Id())
@@ -1725,7 +1735,7 @@ func resourceOvirtVMDelete(d *schema.ResourceData, meta interface{}) error {
 		return nil
 	}
 
-	if err = vmPowerSeqStart(conn, d.Id(), vmGaranteeShutdown, d.Timeout(schema.TimeoutDelete)); err != nil {
+	if err = vmPowerSeqStart(ctx, conn, d.Id(), vmGaranteeShutdown, d.Timeout(schema.TimeoutDelete)); err != nil {
 		return fmt.Errorf("error power off VM %s for destroy: %s", d.Id(), err)
 	}
 
@@ -1763,7 +1773,7 @@ func resourceOvirtVMDelete(d *schema.ResourceData, meta interface{}) error {
 						"[DEBUG] Try to deatach from VM (%s) not template (%s) disk %s",
 						d.Id(), vm.MustTemplate().MustId(), vmDiskAttachment.MustDisk().MustId(),
 					)
-					if err = ovirtDiskAttachmentDelete(d.Id(), vmDiskAttachment.MustDisk().MustId(), conn); err != nil {
+					if err = ovirtDiskAttachmentDelete(ctx, d.Id(), vmDiskAttachment.MustDisk().MustId(), conn); err != nil {
 						return err
 					}
 				}
@@ -1771,7 +1781,7 @@ func resourceOvirtVMDelete(d *schema.ResourceData, meta interface{}) error {
 		}
 	}
 
-	return retry.Retry(
+	return retry.RetryContext(ctx,
 		3*time.Minute, func() *retry.RetryError {
 			log.Printf("[DEBUG] Now to remove VM (%s)", d.Id())
 			_, err = vmService.Remove().
@@ -2030,7 +2040,7 @@ func ovirtAttachNics(n []interface{}, vmID string, meta interface{}) error {
 	return nil
 }
 
-func ovirtAttachDisks(s []interface{}, vmID string, meta interface{}) error {
+func ovirtAttachDisks(ctx context.Context, s []interface{}, vmID string, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 	vmService := conn.SystemService().VmsService().VmService(vmID)
 	for _, v := range s {
@@ -2052,7 +2062,7 @@ func ovirtAttachDisks(s []interface{}, vmID string, meta interface{}) error {
 		diskService := conn.SystemService().DisksService().
 			DiskService(diskID)
 		var disk *ovirtsdk4.Disk
-		err := retry.Retry(
+		err := retry.RetryContext(ctx,
 			30*time.Second, func() *retry.RetryError {
 				getDiskResp, err := diskService.Get().Send()
 				if err != nil {
@@ -2078,7 +2088,7 @@ func ovirtAttachDisks(s []interface{}, vmID string, meta interface{}) error {
 		if err != nil {
 			return fmt.Errorf("failed to attach disk: %s", err)
 		}
-		err = conn.WaitForDisk(attachment.MustId(), ovirtsdk4.DISKSTATUS_OK, 20*time.Minute)
+		err = waitForDiskOK(ctx, conn, attachment.MustId(), 20*time.Minute)
 		if err != nil {
 			return err
 		}
@@ -2087,7 +2097,7 @@ func ovirtAttachDisks(s []interface{}, vmID string, meta interface{}) error {
 	return nil
 }
 
-func ovirtModifyRootDevice(d *schema.ResourceData, meta interface{}) error {
+func ovirtModifyRootDevice(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
 	diskID, err := findVMBootDiskAttachmentID(conn.SystemService().VmsService().VmService(d.Id()))
 	if err != nil {
@@ -2130,7 +2140,7 @@ func ovirtModifyRootDevice(d *schema.ResourceData, meta interface{}) error {
 		Delay:      10 * time.Second,
 		MinTimeout: 3 * time.Second,
 	}
-	if _, err := okStateConf.WaitForState(); err != nil {
+	if _, err := okStateConf.WaitForStateContext(ctx); err != nil {
 		return fmt.Errorf("failed to wait for the root disk of VM %s to become OK: %w", d.Id(), err)
 	}
 	log.Printf("[DEBUG] Disk (%s) has been successfully updated", diskID)
@@ -2352,7 +2362,7 @@ func getTemplateDiskAttachments(templateID string, meta interface{}) ([]*ovirtsd
 	return nil, nil
 }
 
-func ovirtDiskAttachmentDelete(vmID string, diskID string, conn *ovirtsdk4.Connection) error {
+func ovirtDiskAttachmentDelete(ctx context.Context, vmID string, diskID string, conn *ovirtsdk4.Connection) error {
 
 	diskAttachmentService := conn.SystemService().
 		VmsService().
@@ -2389,7 +2399,7 @@ func ovirtDiskAttachmentDelete(vmID string, diskID string, conn *ovirtsdk4.Conne
 			MinTimeout: 3 * time.Second,
 		}
 
-		_, err = inactiveStateConf.WaitForState()
+		_, err = inactiveStateConf.WaitForStateContext(ctx)
 		if err != nil {
 			log.Printf("[DEBUG] Failed to wait for DiskAttachment (%s:%s) to become inactive: %s", vmID, diskID, err)
 			return err
@@ -2436,13 +2446,16 @@ func getAffinityGroups(conn *ovirtsdk4.Connection, cID string, agNames []string)
 }
 
 func (c *providerContext) addVmToAffinityGroups(
+	ctx context.Context,
 	conn *ovirtsdk4.Connection,
 	vm *ovirtsdk4.Vm,
 	cID string,
 	ags []*ovirtsdk4.AffinityGroup,
 ) error {
 	// TODO: Remove lock once BZ#1950767 is resolved
-	c.semaphores.Lock("vm-ag", 1)
+	if err := c.semaphores.Lock(ctx, "vm-ag", 1); err != nil {
+		return err
+	}
 	defer c.semaphores.Unlock("vm-ag")
 
 	for _, ag := range ags {

@@ -6,6 +6,8 @@
 package ovirt
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -112,6 +114,7 @@ func testCheckResourceAttrNotEqual(name, key string, greaterThan bool, value int
 
 func TestSemaphoreProvider(t *testing.T) {
 	t.Run("single lock", testSemaphoreProviderSingleLock)
+	t.Run("interrupted", testSemaphoreProviderInterrupted)
 }
 
 func testSemaphoreProviderSingleLock(t *testing.T) {
@@ -123,14 +126,18 @@ func testSemaphoreProviderSingleLock(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		<-start
-		lockProvider.Lock("test1", 1)
+		if err := lockProvider.Lock(t.Context(), "test1", 1); err != nil {
+			t.Error(err)
+		}
 		if !lockComplete {
 			failed = true
 		}
 		lockProvider.Unlock("test1")
 		done <- struct{}{}
 	}()
-	lockProvider.Lock("test1", 1)
+	if err := lockProvider.Lock(t.Context(), "test1", 1); err != nil {
+		t.Fatal(err)
+	}
 	start <- struct{}{}
 	time.Sleep(time.Second)
 	lockComplete = true
@@ -138,5 +145,21 @@ func testSemaphoreProviderSingleLock(t *testing.T) {
 	<-done
 	if failed {
 		t.Fatalf("Lock provider doesn't properly lock.")
+	}
+}
+
+func testSemaphoreProviderInterrupted(t *testing.T) {
+	lockProvider := newSemaphoreProvider()
+	if err := lockProvider.Lock(t.Context(), "test1", 1); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := lockProvider.Lock(ctx, "test1", 1); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v from an interrupted lock", err)
+	}
+	lockProvider.Unlock("test1")
+	if err := lockProvider.Lock(t.Context(), "test1", 1); err != nil {
+		t.Fatal(err)
 	}
 }
