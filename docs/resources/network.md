@@ -39,7 +39,7 @@ The following arguments are supported:
 
 The `ovn` block supports:
 
-* `port_security` - (Optional) Apply security groups and drop traffic with foreign addresses. Default is `true`.
+* `port_security` - (Optional) Apply security groups and drop traffic with foreign MAC addresses. IP addresses are not checked. Default is `true`.
 * `metadata` - (Optional) The metadata service at 169.254.169.254, needs `ovirt-ovn-metadata-agent` on the hosts. Default is `false`. Not possible with `physical_network`.
 * `physical_network` - (Optional) The physical network to connect this network to, as it is named in the configuration of the hosts.
 * `vlan_id` - (Optional) The VLAN in the physical network.

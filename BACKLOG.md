@@ -92,3 +92,10 @@ ovirt-provider-ovn behind it is temporary and is to be replaced by an own API, w
 | OVN-6 | written | `ovirt_load_balancer` with listeners, members and health checks, floating IPs for it |
 | OVN-7 | open | Data sources of the objects above and of the network providers |
 | OVN-8 | open | Default network provider of `ovirt_cluster` |
+| OVN-9 | blocked | Secondary IP addresses of vNICs, see below |
+
+OVN-9: ovirt-provider-ovn, up to 1.4.0, refuses a port with more than one address (`Specifying more then one fixed_ips value is not
+allowed`). An address that is only configured in the guest does pass, as port security checks nothing but the MAC address. But OVN
+does not know it: a new VM can get the same address by DHCP, rules with `remote_group_id` do not match it, and it cannot have a
+floating IP. Needed there are several `fixed_ips` of a port, their reservation, and `fixed_ip_address` of floating IPs. Here
+it becomes `secondary_ip_addresses` next to `ip_address`, and an argument of `ovirt_floating_ip` that selects the address.

@@ -33,7 +33,7 @@ func ovnNetworkSchema() *schema.Schema {
 					Type:        schema.TypeBool,
 					Optional:    true,
 					Default:     true,
-					Description: "Apply security groups and refuse foreign MAC and IP addresses",
+					Description: "Apply security groups and refuse foreign MAC addresses",
 				},
 				"metadata": {
 					Type:        schema.TypeBool,
