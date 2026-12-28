@@ -230,6 +230,9 @@ type Backend interface {
 	// UpdateListener can change the name, the description and the health check.
 	UpdateListener(ctx context.Context, listener Listener) (*Listener, error)
 	DeleteListener(ctx context.Context, id string) error
+	// PoolID returns the ID of the members of a listener as a whole. Services that manage
+	// members by themselves need it.
+	PoolID(ctx context.Context, listenerID string) (string, error)
 
 	Member(ctx context.Context, listenerID, id string) (*Member, error)
 	CreateMember(ctx context.Context, member Member) (*Member, error)

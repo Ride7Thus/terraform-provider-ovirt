@@ -61,6 +61,8 @@ The tests of OVN networks need `OVIRT_TEST_OVN=1`, an engine with `ovirt-provide
 gateway chassis for floating IPs (`ovn-gateway-chassis` in the configuration of `ovirt-provider-ovn`). With `ovirt-provider-ovn`
 1.5.0, `OVIRT_TEST_OVN_SECONDARY_IPS=1` adds the test of several addresses per vNIC.
 
+The tests of `ovirt-autoscaling` need `OVIRT_TEST_AUTOSCALING=1`, the service next to the engine, and a guest agent in the template.
+
 Three tests are skipped unless there is something for them to add to the engine: `OVIRT_TEST_NFS` (`<address>:/<path>` of an
 empty export), `OVIRT_TEST_HOST_ADDRESS` with `OVIRT_TEST_HOST_PASSWORD`, `OVIRT_TEST_USER` (`<name>@<authz>` of a directory user
 that is not in the engine).
@@ -135,6 +137,7 @@ provider "ovirt" {
   * ca_bundle - (Optional) The oVirt engine CA certificate for TLS verification as a string input
   * insecure - (Optional) Disables TLS certificate verification
   * legacy_network - (Optional) `false` adds OVN networks, subnets, routers, floating IPs, load balancers and security groups, see [docs](docs/index.md#legacy_network). Default is `true`
+  * autoscaling_url - (Optional) The URL of `ovirt-autoscaling`, needed only if it is not at the engine, see [docs](docs/index.md#autoscaling)
 * Resources
   * ovirt_affinity_group
   * ovirt_cluster

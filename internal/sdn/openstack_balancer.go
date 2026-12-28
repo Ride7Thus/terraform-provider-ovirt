@@ -269,6 +269,14 @@ func extractMember(r extractor, listenerID string) (*Member, error) {
 	return &Member{ID: w.ID, ListenerID: listenerID, Name: w.Name, Address: w.Address, Port: w.Port, SubnetID: w.SubnetID, Enabled: w.Enabled}, nil
 }
 
+func (o *openStack) PoolID(ctx context.Context, listenerID string) (string, error) {
+	pool, err := o.poolOfListener(ctx, listenerID)
+	if errors.Is(err, errNoPool) {
+		return "", fmt.Errorf("%w: %w", ErrNotFound, err)
+	}
+	return pool, err
+}
+
 func (o *openStack) poolOfListener(ctx context.Context, id string) (string, error) {
 	w, err := o.wireListener(ctx, id)
 	if err != nil {
