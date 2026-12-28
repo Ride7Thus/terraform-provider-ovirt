@@ -26,6 +26,7 @@ Known problems of the provider. Most of them come from the classic code base, a 
 | VM-13 | low | fixed, engine | A VM without `os`, NICs or a boot disk shows a change of `os`, `nic` or `root_block_device` in every plan. |
 | VM-14 | medium | fixed, engine | A guest that is still booting misses the request to shut down. The engine gives up after five minutes, the provider waits for the whole timeout and fails. |
 | VM-15 | low | fixed, engine | Two `nics` of a VM cannot exchange their names, the change is skipped silently. |
+| VM-16 | medium | fixed, engine | If the start of a VM fails, the provider waits for the whole timeout and does not tell the reason. The engine has it in its events. |
 
 ## Templates
 

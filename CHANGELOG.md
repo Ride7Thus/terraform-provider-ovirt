@@ -14,6 +14,7 @@
 - `ovirt_cluster`: `network_provider_id`, the default network provider. If it is not set, it stays as it is
 - `ovirt_network`: `cluster_ids` attaches the network to clusters
 - `ovirt_vnic_profile`: profiles of OVN networks have no network filter. With the default one of the engine, no VM started
+- `ovirt_vm`: a start that fails ends at once with the reason the engine gives, not after the timeout without one
 
 ## v5.1.0 (2026-12-27)
 
