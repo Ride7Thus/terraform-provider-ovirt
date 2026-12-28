@@ -75,7 +75,7 @@ The provider is not in a registry. Download the archive for your platform from
 directory of the CLI. The name of the file has to stay as it is:
 
 ```sh
-$ VERSION=5.1.0 PLATFORM=linux_amd64
+$ VERSION=5.2.0 PLATFORM=linux_amd64
 $ DIR=~/.terraform.d/plugins/registry.terraform.io/ride7thus/ovirt   # Terraform
 $ DIR=~/.terraform.d/plugins/registry.opentofu.org/ride7thus/ovirt   # OpenTofu
 $ mkdir -p $DIR && cd $DIR

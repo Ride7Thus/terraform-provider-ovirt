@@ -1,4 +1,4 @@
-## Unreleased
+## v5.2.0 (2026-12-28)
 
 - Provider option `legacy_network`, `true` by default: nothing changes. `false` adds the functions of ovirt-provider-ovn,
   see [docs](docs/index.md#legacy_network):

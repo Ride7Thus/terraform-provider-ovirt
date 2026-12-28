@@ -5,7 +5,7 @@ ifeq ($(ENGINE),)
 $(error neither docker nor podman found in PATH)
 endif
 
-VERSION ?= 5.1.0
+VERSION ?= 5.2.0
 # platforms of make mirror
 PLATFORMS ?= linux_amd64 linux_arm64 darwin_arm64
 
