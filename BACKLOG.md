@@ -85,12 +85,12 @@ ovirt-provider-ovn behind it is temporary and is to be replaced by an own API, w
 
 | ID | Status | Function |
 |---|---|---|
-| OVN-1 | written | Networks (`ovn` of `ovirt_network`), `ovirt_subnet`, attachment to clusters |
-| OVN-2 | written | `ovirt_security_group`, `ovirt_security_group_rule`, groups of vNICs and of vNIC profiles |
-| OVN-3 | written | Fixed IP addresses of vNICs |
-| OVN-4 | written | `ovirt_router` with interfaces, routes and an external gateway |
-| OVN-5 | written | `ovirt_floating_ip`, given to a vNIC |
-| OVN-6 | written | `ovirt_load_balancer` with listeners, members and health checks, floating IPs for it |
-| OVN-7 | written | Data sources of the objects above and of the network providers. Not for listeners and members of load balancers |
-| OVN-8 | written | Default network provider of `ovirt_cluster` |
-| OVN-9 | written | Secondary IP addresses of vNICs, floating IPs for them. Needs ovirt-provider-ovn 1.5.0 |
+| OVN-1 | done, engine | Networks (`ovn` of `ovirt_network`), `ovirt_subnet`, attachment to clusters |
+| OVN-2 | done, engine | `ovirt_security_group`, `ovirt_security_group_rule`, groups of vNICs and of vNIC profiles |
+| OVN-3 | done, engine | Fixed IP addresses of vNICs |
+| OVN-4 | done, engine | `ovirt_router` with interfaces, routes and an external gateway |
+| OVN-5 | done, engine | `ovirt_floating_ip`, given to a vNIC |
+| OVN-6 | done, engine | `ovirt_load_balancer` with listeners, members and health checks, floating IPs for it |
+| OVN-7 | done, engine | Data sources of the objects above and of the network providers. Not for listeners and members of load balancers |
+| OVN-8 | done, engine | Default network provider of `ovirt_cluster` |
+| OVN-9 | done, engine | Secondary IP addresses of vNICs, floating IPs for them. Needs ovirt-provider-ovn 1.5.0 |

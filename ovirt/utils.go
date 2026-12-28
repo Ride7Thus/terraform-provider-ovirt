@@ -105,3 +105,20 @@ func withContext(f func(context.Context, *schema.ResourceData, interface{}) erro
 func expandStringSet(d *schema.ResourceData, key string) []string {
 	return expandSortedSet(d.Get(key))
 }
+
+// none removes what an optional argument refers to. The SDK takes an empty string for
+// an argument that is not set, and then the value of the engine stays.
+const none = "none"
+
+// suppressNone is for a resource whose state says nothing, as after an import.
+func suppressNone(_, before, after string, d *schema.ResourceData) bool {
+	return d.Id() != "" && before == "" && after == none
+}
+
+// valueOrNone is what goes to the state: none stays if it is configured.
+func valueOrNone(d *schema.ResourceData, key, value string) string {
+	if value == "" && d.Get(key).(string) == none {
+		return none
+	}
+	return value
+}

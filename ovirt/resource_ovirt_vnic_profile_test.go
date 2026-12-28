@@ -8,6 +8,7 @@ package ovirt
 
 import (
 	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -107,4 +108,86 @@ resource "ovirt_vnic_profile" "profile" {
   port_mirroring = %[2]t
 }
 `, name, enabled)
+}
+
+func TestAccOvirtVnicProfile_arguments(t *testing.T) {
+	o := testAccFindObjects(t)
+	network := testAccName("net")
+	name := testAccName("profile")
+	// there is no resource for a QoS
+	qosService := testAccConnection(t).SystemService().DataCentersService().DataCenterService(o.datacenterID).QossService()
+	resp, err := qosService.Add().Qos(ovirtsdk4.NewQosBuilder().Name(testAccName("qos")).Type(ovirtsdk4.QOSTYPE_NETWORK).
+		InboundAverage(10).InboundPeak(20).InboundBurst(100).MustBuild()).Send()
+	if err != nil {
+		t.Fatal(err)
+	}
+	qosID := resp.MustQos().MustId()
+	t.Cleanup(func() {
+		if _, err := qosService.QosService(qosID).Remove().Send(); err != nil {
+			t.Errorf("QoS %s stays in the engine: %s", qosID, err)
+		}
+	})
+	const group = "5d1d2f8e-0c1f-4f0e-9d0e-3a8d6f1b2c3d"
+	config := func(arguments string) string {
+		return o.network("network", network) + fmt.Sprintf(`
+resource "ovirt_vnic_profile" "profile" {
+  name       = "%s"
+  network_id = ovirt_network.network.id
+  %s
+}
+`, name, arguments)
+	}
+	check := func(want map[string]string) resource.TestCheckFunc {
+		var checks []resource.TestCheckFunc
+		for key, value := range want {
+			checks = append(checks, resource.TestCheckResourceAttr("ovirt_vnic_profile.profile", key, value))
+		}
+		return resource.ComposeTestCheckFunc(checks...)
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		CheckDestroy:      testAccCheckVnicProfileDestroy,
+		Steps: []resource.TestStep{
+			{
+				// the filter is the default one of the engine
+				Config: config(""),
+				Check:  check(map[string]string{"network_filter": "vdsm-no-mac-spoofing", "pass_through": "false", "qos_id": ""}),
+			},
+			{
+				Config: config(fmt.Sprintf(`network_filter = "clean-traffic"
+  qos_id = "%s"
+  custom_properties {
+    name  = "SecurityGroups"
+    value = "%s"
+  }`, qosID, group)),
+				Check: resource.ComposeTestCheckFunc(
+					check(map[string]string{"network_filter": "clean-traffic", "qos_id": qosID, "custom_properties.#": "1"}),
+					resource.TestCheckTypeSetElemNestedAttrs("ovirt_vnic_profile.profile", "custom_properties.*",
+						map[string]string{"name": "SecurityGroups", "value": group})),
+			},
+			{
+				// what is not configured any more stays, except the properties
+				Config: config(""),
+				Check:  check(map[string]string{"network_filter": "clean-traffic", "qos_id": qosID, "custom_properties.#": "0"}),
+			},
+			{
+				Config: config(`qos_id = "none"
+  pass_through = true
+  migratable   = true`),
+				Check: check(map[string]string{"network_filter": "none", "qos_id": "none", "pass_through": "true", "migratable": "true"}),
+			},
+			{ResourceName: "ovirt_vnic_profile.profile", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"qos_id"}},
+			{
+				// a new one, without the default filter from the start
+				Taint:  []string{"ovirt_vnic_profile.profile"},
+				Config: config(`pass_through = true`),
+				Check:  check(map[string]string{"network_filter": "none", "pass_through": "true", "migratable": "false"}),
+			},
+			{
+				Config:      config(`network_filter = "no-such-filter"`),
+				ExpectError: regexp.MustCompile(`no\s+network\s+filter`),
+			},
+		},
+	})
 }

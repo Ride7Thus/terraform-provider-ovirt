@@ -16,10 +16,6 @@ import (
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
-// noNetworkProvider stands for a cluster without a default network provider. The SDK
-// takes an empty string for an argument that is not set, and keeps the current value.
-const noNetworkProvider = "none"
-
 func resourceOvirtCluster() *schema.Resource {
 	return &schema.Resource{
 		Create: resourceOvirtClusterCreate,
@@ -118,13 +114,11 @@ func resourceOvirtCluster() *schema.Resource {
 				Description: "The compatibility version of the cluster",
 			},
 			"network_provider_id": {
-				Type:        schema.TypeString,
-				Optional:    true,
-				Computed:    true,
-				Description: "ID of the default external network provider, or none. A change requires a reinstallation of the hosts",
-				DiffSuppressFunc: func(_, before, after string, d *schema.ResourceData) bool {
-					return d.Id() != "" && before == "" && after == noNetworkProvider
-				},
+				Type:             schema.TypeString,
+				Optional:         true,
+				Computed:         true,
+				Description:      "ID of the default external network provider, or none. A change requires a reinstallation of the hosts",
+				DiffSuppressFunc: suppressNone,
 			},
 		},
 	}
@@ -271,19 +265,16 @@ AfterNetwork:
 		return fmt.Errorf("failed to read the network provider of cluster %s: %w", d.Id(), err)
 	}
 	providerID := ""
-	if d.Get("network_provider_id").(string) == noNetworkProvider {
-		providerID = noNetworkProvider
-	}
 	if providers, ok := providersResp.Providers(); ok && len(providers.Slice()) > 0 {
 		providerID = providers.Slice()[0].MustId()
 	}
-	return d.Set("network_provider_id", providerID)
+	return d.Set("network_provider_id", valueOrNone(d, "network_provider_id", providerID))
 }
 
 // clusterNetworkProviders is the one the engine supports, or none.
 func clusterNetworkProviders(id string) *ovirtsdk4.ExternalProviderSlice {
 	providers := new(ovirtsdk4.ExternalProviderSlice)
-	if id != noNetworkProvider {
+	if id != none {
 		providers.SetSlice([]*ovirtsdk4.ExternalProvider{ovirtsdk4.NewExternalProviderBuilder().Id(id).MustBuild()})
 	}
 	return providers
