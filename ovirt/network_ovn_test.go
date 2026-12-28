@@ -728,7 +728,7 @@ func TestAccOvirtOVN_dataSources(t *testing.T) {
 	t.Setenv("OVIRT_LEGACY_NETWORK", "false")
 	o := testAccFindObjects(t)
 	name := testAccName("ovnd")
-	config := testAccOVN(o, name, "one", 1400, false, 22, "", "") + fmt.Sprintf(`
+	config := testAccOVN(o, name, "one", 1400, false, 22, `dns_servers = ["10.71.0.53", "10.71.0.54"]`, "") + fmt.Sprintf(`
 resource "ovirt_network" "ext" {
   name          = "%[1]s-ext"
   datacenter_id = "%[2]s"
