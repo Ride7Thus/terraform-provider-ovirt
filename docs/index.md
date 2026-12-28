@@ -43,6 +43,7 @@ The following arguments are supported:
 * `ca_bundle` - (Optional) The CA certificate for the oVirt engine API in PEM format. If omitted, the `OVIRT_CA_BUNDLE` environment variable is used.
 * `insecure` - (Optional) Disable oVirt engine certificate verification. This is *not* recommended. If omitted, the `OVIRT_INSECURE` environment variable is used.
 * `legacy_network` - (Optional) Manage networks only through the engine, see below. Default is `true`. If omitted, the `OVIRT_LEGACY_NETWORK` environment variable is used.
+* `autoscaling_url` - (Optional) The URL of `ovirt-autoscaling`, see [below](#autoscaling). Default is `/ovirt-autoscaling-api` on the host of `url`. If omitted, the `OVIRT_AUTOSCALING_URL` environment variable is used.
 * `headers` - (Optional) A bunch of key-value pairs as the headers of the HTTP connection. The headers will be sent along with each API request, and could be overwrote with the header values specified in individual request.
 
 ## legacy\_network
@@ -65,3 +66,12 @@ with the block `ovn` is one of OVN.
 There is nothing else to configure. The addresses of the network provider come from the engine, `username` and `password` have to
 be accepted by it, and its certificate is checked like the one of the engine. The machine that runs Terraform has to reach its
 ports, 9696 and 35357 by default.
+
+## Autoscaling
+
+[ovirt_launch_template](resources/launch_template.md), [ovirt_autoscaling_group](resources/autoscaling_group.md) and the other
+`ovirt_autoscaling_*` resources and data sources manage [ovirt-autoscaling](https://github.com/Ride7Thus/ovirt-autoscaling), a service
+that runs next to the engine. They need version 2.1.0 or later. The provider connects to it only if they are used, with `username` and
+`password`: by default the service accepts users with the role `SuperUser` on the system.
+
+Load balancers and security groups for the instances need `legacy_network = false` as well.

@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 
+	"github.com/ovirt/terraform-provider-ovirt/internal/autoscaling"
 	"github.com/ovirt/terraform-provider-ovirt/internal/sdn"
 )
 
@@ -27,6 +28,8 @@ type providerContext struct {
 	// tlsConfig is for connections to ovirt-imageio, the SDK has its own
 	tlsConfig *tls.Config
 	networks  networkProviders
+	// autoscaling connects to the service with the first request
+	autoscaling *autoscaling.Client
 }
 
 func (c *providerContext) configure(d *schema.ResourceData) (interface{}, error) {
@@ -44,6 +47,18 @@ func (c *providerContext) configure(d *schema.ResourceData) (interface{}, error)
 	c.networks.legacy = d.Get("legacy_network").(bool)
 	c.networks.username, c.networks.password = d.Get("username").(string), d.Get("password").(string)
 	c.networks.backends = map[string]sdn.Backend{}
+	autoscalingURL := d.Get("autoscaling_url").(string)
+	if autoscalingURL == "" {
+		if autoscalingURL, err = autoscaling.URLOfEngine(d.Get("url").(string)); err != nil {
+			return nil, err
+		}
+	}
+	c.autoscaling = autoscaling.New(autoscaling.Config{
+		URL:      autoscalingURL,
+		Username: c.networks.username,
+		Password: c.networks.password,
+		TLS:      c.tlsConfig,
+	})
 	return conn, nil
 }
 
@@ -131,6 +146,12 @@ func (c *providerContext) Provider() *schema.Provider {
 				DefaultFunc: schema.EnvDefaultFunc("OVIRT_LEGACY_NETWORK", true),
 				Description: "Manage networks only through the engine. Set to false for the functions of the external network provider (OVN)",
 			},
+			"autoscaling_url": {
+				Type:        schema.TypeString,
+				Optional:    true,
+				DefaultFunc: schema.EnvDefaultFunc("OVIRT_AUTOSCALING_URL", ""),
+				Description: "URL of ovirt-autoscaling, /ovirt-autoscaling-api of the engine if not set",
+			},
 			"headers": {
 				Type:        schema.TypeMap,
 				Optional:    true,
@@ -140,53 +161,65 @@ func (c *providerContext) Provider() *schema.Provider {
 		},
 		ConfigureFunc: c.configure,
 		ResourcesMap: map[string]*schema.Resource{
-			"ovirt_affinity_group":         resourceOvirtAffinityGroup(),
-			"ovirt_vm":                     resourceOvirtVM(c),
-			"ovirt_template":               resourceOvirtTemplate(),
-			"ovirt_disk":                   resourceOvirtDisk(),
-			"ovirt_disk_attachment":        resourceOvirtDiskAttachment(),
-			"ovirt_datacenter":             resourceOvirtDataCenter(),
-			"ovirt_network":                resourceOvirtNetwork(c),
-			"ovirt_subnet":                 resourceOvirtSubnet(c),
-			"ovirt_router":                 resourceOvirtRouter(c),
-			"ovirt_router_interface":       resourceOvirtRouterInterface(c),
-			"ovirt_floating_ip":            resourceOvirtFloatingIP(c),
-			"ovirt_security_group":         resourceOvirtSecurityGroup(c),
-			"ovirt_load_balancer":          resourceOvirtLoadBalancer(c),
-			"ovirt_load_balancer_listener": resourceOvirtLoadBalancerListener(c),
-			"ovirt_load_balancer_member":   resourceOvirtLoadBalancerMember(c),
-			"ovirt_security_group_rule":    resourceOvirtSecurityGroupRule(c),
-			"ovirt_vnic":                   resourceOvirtVnic(c),
-			"ovirt_vnic_profile":           resourceOvirtVnicProfile(c),
-			"ovirt_snapshot":               resourceOvirtSnapshot(),
-			"ovirt_storage_domain":         resourceOvirtStorageDomain(),
-			"ovirt_tag":                    resourceOvirtTag(),
-			"ovirt_user":                   resourceOvirtUser(),
-			"ovirt_cluster":                resourceOvirtCluster(),
-			"ovirt_mac_pool":               resourceOvirtMacPool(),
-			"ovirt_host":                   resourceOvirtHost(),
-			"ovirt_image_transfer":         resourceOvirtImageTransfer(c),
+			"ovirt_affinity_group":                       resourceOvirtAffinityGroup(),
+			"ovirt_vm":                                   resourceOvirtVM(c),
+			"ovirt_template":                             resourceOvirtTemplate(),
+			"ovirt_disk":                                 resourceOvirtDisk(),
+			"ovirt_disk_attachment":                      resourceOvirtDiskAttachment(),
+			"ovirt_datacenter":                           resourceOvirtDataCenter(),
+			"ovirt_network":                              resourceOvirtNetwork(c),
+			"ovirt_subnet":                               resourceOvirtSubnet(c),
+			"ovirt_router":                               resourceOvirtRouter(c),
+			"ovirt_router_interface":                     resourceOvirtRouterInterface(c),
+			"ovirt_floating_ip":                          resourceOvirtFloatingIP(c),
+			"ovirt_security_group":                       resourceOvirtSecurityGroup(c),
+			"ovirt_load_balancer":                        resourceOvirtLoadBalancer(c),
+			"ovirt_load_balancer_listener":               resourceOvirtLoadBalancerListener(c),
+			"ovirt_load_balancer_member":                 resourceOvirtLoadBalancerMember(c),
+			"ovirt_security_group_rule":                  resourceOvirtSecurityGroupRule(c),
+			"ovirt_vnic":                                 resourceOvirtVnic(c),
+			"ovirt_vnic_profile":                         resourceOvirtVnicProfile(c),
+			"ovirt_snapshot":                             resourceOvirtSnapshot(),
+			"ovirt_storage_domain":                       resourceOvirtStorageDomain(),
+			"ovirt_tag":                                  resourceOvirtTag(),
+			"ovirt_user":                                 resourceOvirtUser(),
+			"ovirt_cluster":                              resourceOvirtCluster(),
+			"ovirt_mac_pool":                             resourceOvirtMacPool(),
+			"ovirt_host":                                 resourceOvirtHost(),
+			"ovirt_image_transfer":                       resourceOvirtImageTransfer(c),
+			"ovirt_launch_template":                      resourceOvirtLaunchTemplate(c),
+			"ovirt_autoscaling_group":                    resourceOvirtAutoscalingGroup(c),
+			"ovirt_autoscaling_policy":                   resourceOvirtAutoscalingPolicy(c),
+			"ovirt_autoscaling_cluster_profile":          resourceOvirtAutoscalingClusterProfile(c),
+			"ovirt_autoscaling_lifecycle_hook":           resourceOvirtAutoscalingLifecycleHook(c),
+			"ovirt_autoscaling_notification":             resourceOvirtAutoscalingNotification(c),
+			"ovirt_autoscaling_notification_target":      resourceOvirtAutoscalingNotificationTarget(c),
+			"ovirt_autoscaling_load_balancer_attachment": resourceOvirtAutoscalingLoadBalancerAttachment(c),
 		},
 		DataSourcesMap: map[string]*schema.Resource{
-			"ovirt_disks":             dataSourceOvirtDisks(),
-			"ovirt_datacenters":       dataSourceOvirtDataCenters(),
-			"ovirt_networks":          dataSourceOvirtNetworks(),
-			"ovirt_network_providers": dataSourceOvirtNetworkProviders(),
-			"ovirt_subnets":           dataSourceOvirtSubnets(c),
-			"ovirt_security_groups":   dataSourceOvirtSecurityGroups(c),
-			"ovirt_routers":           dataSourceOvirtRouters(c),
-			"ovirt_floating_ips":      dataSourceOvirtFloatingIPs(c),
-			"ovirt_load_balancers":    dataSourceOvirtLoadBalancers(c),
-			"ovirt_clusters":          dataSourceOvirtClusters(),
-			"ovirt_storagedomains":    dataSourceOvirtStorageDomains(),
-			"ovirt_vnic_profiles":     dataSourceOvirtVNicProfiles(),
-			"ovirt_authzs":            dataSourceOvirtAuthzs(),
-			"ovirt_users":             dataSourceOvirtUsers(),
-			"ovirt_mac_pools":         dataSourceOvirtMacPools(),
-			"ovirt_vms":               dataSourceOvirtVMs(),
-			"ovirt_hosts":             dataSourceOvirtHosts(),
-			"ovirt_nics":              dataSourceOvirtNics(),
-			"ovirt_templates":         dataSourceOvirtTemplates(),
+			"ovirt_disks":                            dataSourceOvirtDisks(),
+			"ovirt_datacenters":                      dataSourceOvirtDataCenters(),
+			"ovirt_networks":                         dataSourceOvirtNetworks(),
+			"ovirt_network_providers":                dataSourceOvirtNetworkProviders(),
+			"ovirt_subnets":                          dataSourceOvirtSubnets(c),
+			"ovirt_security_groups":                  dataSourceOvirtSecurityGroups(c),
+			"ovirt_routers":                          dataSourceOvirtRouters(c),
+			"ovirt_floating_ips":                     dataSourceOvirtFloatingIPs(c),
+			"ovirt_load_balancers":                   dataSourceOvirtLoadBalancers(c),
+			"ovirt_clusters":                         dataSourceOvirtClusters(),
+			"ovirt_storagedomains":                   dataSourceOvirtStorageDomains(),
+			"ovirt_vnic_profiles":                    dataSourceOvirtVNicProfiles(),
+			"ovirt_authzs":                           dataSourceOvirtAuthzs(),
+			"ovirt_users":                            dataSourceOvirtUsers(),
+			"ovirt_mac_pools":                        dataSourceOvirtMacPools(),
+			"ovirt_vms":                              dataSourceOvirtVMs(),
+			"ovirt_hosts":                            dataSourceOvirtHosts(),
+			"ovirt_nics":                             dataSourceOvirtNics(),
+			"ovirt_templates":                        dataSourceOvirtTemplates(),
+			"ovirt_launch_templates":                 dataSourceOvirtLaunchTemplates(c),
+			"ovirt_autoscaling_groups":               dataSourceOvirtAutoscalingGroups(c),
+			"ovirt_autoscaling_instances":            dataSourceOvirtAutoscalingInstances(c),
+			"ovirt_autoscaling_notification_targets": dataSourceOvirtAutoscalingNotificationTargets(c),
 		},
 	}
 }

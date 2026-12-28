@@ -94,3 +94,15 @@ ovirt-provider-ovn behind it is temporary and is to be replaced by an own API, w
 | OVN-7 | done, engine | Data sources of the objects above and of the network providers. Not for listeners and members of load balancers |
 | OVN-8 | done, engine | Default network provider of `ovirt_cluster` |
 | OVN-9 | done, engine | Secondary IP addresses of vNICs, floating IPs for them. Needs ovirt-provider-ovn 1.5.0 |
+
+## Autoscaling
+
+Groups of VMs of `ovirt-autoscaling`. The resources use its own API, `internal/autoscaling` is the client.
+
+| ID | Status | Function |
+|---|---|---|
+| ASG-1 | done, engine | `ovirt_launch_template` with its versions, `ovirt_autoscaling_group`, `ovirt_autoscaling_cluster_profile`, `ovirt_autoscaling_policy` |
+| ASG-2 | done, engine | `ovirt_autoscaling_lifecycle_hook`, `ovirt_autoscaling_notification_target`, `ovirt_autoscaling_notification` |
+| ASG-3 | done, engine | `ovirt_autoscaling_load_balancer_attachment`, networks and security groups of a group |
+| ASG-4 | done, engine | Instance refresh after a change of the launch template or of the networks |
+| ASG-5 | done, engine | Data sources of groups, instances, launch templates and notification targets |

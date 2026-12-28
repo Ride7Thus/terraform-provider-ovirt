@@ -10,6 +10,13 @@
     ovirt-provider-ovn 1.5.0
   - `security_group_ids` of a single vNIC (`nics` of `ovirt_vm`, `ovirt_vnic`) and of `ovirt_vnic_profile`
   - New data sources `ovirt_subnets`, `ovirt_security_groups`, `ovirt_routers`, `ovirt_floating_ips` and `ovirt_load_balancers`
+- Groups of VMs of `ovirt-autoscaling`, see [docs](docs/index.md#autoscaling):
+  - New resources `ovirt_launch_template`, `ovirt_autoscaling_group`, `ovirt_autoscaling_cluster_profile`, `ovirt_autoscaling_policy`,
+    `ovirt_autoscaling_lifecycle_hook`, `ovirt_autoscaling_notification_target`, `ovirt_autoscaling_notification` and
+    `ovirt_autoscaling_load_balancer_attachment`
+  - New data sources `ovirt_autoscaling_groups`, `ovirt_autoscaling_instances`, `ovirt_autoscaling_notification_targets` and
+    `ovirt_launch_templates`
+  - Provider option `autoscaling_url`, needed only if the service is not at the engine
 - New data source `ovirt_network_providers`, and `network_provider_id` in `ovirt_networks`
 - `ovirt_cluster`: `network_provider_id`, the default network provider. If it is not set, it stays as it is
 - `ovirt_network`: `cluster_ids` attaches the network to clusters

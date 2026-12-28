@@ -35,6 +35,8 @@ const (
 	envTestOVN = "OVIRT_TEST_OVN"
 	// a network provider that allows several addresses per vNIC, ovirt-provider-ovn 1.5.0
 	envTestOVNSecondaryIPs = "OVIRT_TEST_OVN_SECONDARY_IPS"
+	// 1 if ovirt-autoscaling runs next to the engine, the template needs a guest agent
+	envTestAutoscaling = "OVIRT_TEST_AUTOSCALING"
 	// <name>@<authz> of a directory user that is not in the engine yet
 	envTestUser = "OVIRT_TEST_USER"
 )
