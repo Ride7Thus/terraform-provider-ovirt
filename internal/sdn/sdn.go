@@ -166,18 +166,21 @@ type Member struct {
 // Backend is the API of a network provider. Create and Update methods return the
 // object as it is afterwards.
 type Backend interface {
+	Networks(ctx context.Context) ([]Network, error)
 	NetworksByName(ctx context.Context, name string) ([]Network, error)
 	Network(ctx context.Context, id string) (*Network, error)
 	CreateNetwork(ctx context.Context, network Network) (*Network, error)
 	UpdateNetwork(ctx context.Context, network Network) (*Network, error)
 	DeleteNetwork(ctx context.Context, id string) error
 
+	Subnets(ctx context.Context) ([]Subnet, error)
 	Subnet(ctx context.Context, id string) (*Subnet, error)
 	CreateSubnet(ctx context.Context, subnet Subnet) (*Subnet, error)
 	// UpdateSubnet can not clear the gateway and the DNS servers.
 	UpdateSubnet(ctx context.Context, subnet Subnet) (*Subnet, error)
 	DeleteSubnet(ctx context.Context, id string) error
 
+	SecurityGroups(ctx context.Context) ([]SecurityGroup, error)
 	SecurityGroup(ctx context.Context, id string) (*SecurityGroup, error)
 	// CreateSecurityGroup returns a group that may have rules already.
 	CreateSecurityGroup(ctx context.Context, group SecurityGroup) (*SecurityGroup, error)
@@ -198,6 +201,7 @@ type Backend interface {
 	// IP follows the first address, it is detached from a secondary one that is removed.
 	SetPortIPs(ctx context.Context, id, ip string, secondary []string) (*Port, error)
 
+	Routers(ctx context.Context) ([]Router, error)
 	Router(ctx context.Context, id string) (*Router, error)
 	CreateRouter(ctx context.Context, router Router) (*Router, error)
 	UpdateRouter(ctx context.Context, router Router) (*Router, error)
@@ -207,12 +211,14 @@ type Backend interface {
 	AddRouterInterface(ctx context.Context, routerID, subnetID string) (*RouterInterface, error)
 	RemoveRouterInterface(ctx context.Context, routerID, subnetID string) error
 
+	FloatingIPs(ctx context.Context) ([]FloatingIP, error)
 	FloatingIP(ctx context.Context, id string) (*FloatingIP, error)
 	CreateFloatingIP(ctx context.Context, floatingIP FloatingIP) (*FloatingIP, error)
 	// UpdateFloatingIP can change the description and the port.
 	UpdateFloatingIP(ctx context.Context, floatingIP FloatingIP) (*FloatingIP, error)
 	DeleteFloatingIP(ctx context.Context, id string) error
 
+	LoadBalancers(ctx context.Context) ([]LoadBalancer, error)
 	LoadBalancer(ctx context.Context, id string) (*LoadBalancer, error)
 	CreateLoadBalancer(ctx context.Context, balancer LoadBalancer) (*LoadBalancer, error)
 	// UpdateLoadBalancer can change the name and the description.

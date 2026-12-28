@@ -46,6 +46,10 @@ func networkSchema() *schema.Schema {
 					Type:     schema.TypeInt,
 					Optional: true,
 				},
+				"network_provider_id": {
+					Type:     schema.TypeString,
+					Computed: true,
+				},
 			},
 		},
 	}
@@ -139,11 +143,12 @@ func networksDecriptionAttributes(d *schema.ResourceData, network []*ovirtsdk4.N
 			desc = ""
 		}
 		mapping := map[string]interface{}{
-			"id":            v.MustId(),
-			"name":          v.MustName(),
-			"datacenter_id": v.MustDataCenter().MustId(),
-			"description":   desc,
-			"mtu":           v.MustMtu(),
+			"id":                  v.MustId(),
+			"name":                v.MustName(),
+			"datacenter_id":       v.MustDataCenter().MustId(),
+			"description":         desc,
+			"mtu":                 v.MustMtu(),
+			"network_provider_id": externalProviderID(v),
 		}
 		if vlan, ok := v.Vlan(); ok {
 			mapping["vlan_id"] = vlan.MustId()

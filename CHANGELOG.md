@@ -9,6 +9,9 @@
   - `ip_address` and `secondary_ip_addresses` of a single vNIC (`nics` of `ovirt_vm`, `ovirt_vnic`), the latter needs
     ovirt-provider-ovn 1.5.0
   - `security_group_ids` of a single vNIC (`nics` of `ovirt_vm`, `ovirt_vnic`) and of `ovirt_vnic_profile`
+  - New data sources `ovirt_subnets`, `ovirt_security_groups`, `ovirt_routers`, `ovirt_floating_ips` and `ovirt_load_balancers`
+- New data source `ovirt_network_providers`, and `network_provider_id` in `ovirt_networks`
+- `ovirt_cluster`: `network_provider_id`, the default network provider. If it is not set, it stays as it is
 - `ovirt_network`: `cluster_ids` attaches the network to clusters
 - `ovirt_vnic_profile`: profiles of OVN networks have no network filter. With the default one of the engine, no VM started
 

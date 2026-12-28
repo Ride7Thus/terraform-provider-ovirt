@@ -57,6 +57,7 @@ provider does not connect to anything else.
 * [ovirt_router](resources/router.md), [ovirt_router_interface](resources/router_interface.md) and [ovirt_floating_ip](resources/floating_ip.md)
 * [ovirt_load_balancer](resources/load_balancer.md), [ovirt_load_balancer_listener](resources/load_balancer_listener.md) and [ovirt_load_balancer_member](resources/load_balancer_member.md)
 * `security_group_ids`, `ip_address` and `secondary_ip_addresses` of `nics` in [ovirt_vm](resources/vm.md), of [ovirt_vnic](resources/vnic.md), `security_group_ids` of [ovirt_vnic_profile](resources/vnic_profile.md)
+* the data sources [ovirt_subnets](data-sources/subnets.md), [ovirt_security_groups](data-sources/security_groups.md), [ovirt_routers](data-sources/routers.md), [ovirt_floating_ips](data-sources/floating_ips.md) and [ovirt_load_balancers](data-sources/load_balancers.md)
 
 They are an error in the plan while `legacy_network` is `true`. Existing networks do not change with the option: only a network
 with the block `ovn` is one of OVN.

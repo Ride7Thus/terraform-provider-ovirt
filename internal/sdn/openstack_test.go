@@ -493,3 +493,34 @@ func TestSetPortIPs(t *testing.T) {
 		})
 	}
 }
+
+func TestLists(t *testing.T) {
+	backend, _ := fakeAPI(t, map[string]string{
+		"GET /v2.0/networks":            `{"networks":[{"id":"n1","name":"a","mtu":1442},{"id":"n2","name":"b"}]}`,
+		"GET /v2.0/subnets":             `{"subnets":[{"id":"s1","network_id":"n1","cidr":"10.0.0.0/24","dns_nameservers":["10.0.0.2"]}]}`,
+		"GET /v2.0/security-groups":     `{"security_groups":[{"id":"g1","name":"Default","description":null,"security_group_rules":[{"id":"r1","direction":"ingress"}]}]}`,
+		"GET /v2.0/routers":             `{"routers":[{"id":"r1","name":"r","external_gateway_info":{"network_id":"n2","enable_snat":true,"external_fixed_ips":[{"ip_address":"192.0.2.2"}]}}]}`,
+		"GET /v2.0/floatingips":         `{"floatingips":[]}`,
+		"GET /v2.0/lbaas/loadbalancers": `{"loadbalancers":[{"id":"b1","name":"b","vip_subnet_id":"s1","vip_address":"10.0.0.9","vip_port_id":"p1"}]}`,
+	})
+	check := func(got any, err error, want any) {
+		t.Helper()
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("got %+v, %v, want %+v", got, err, want)
+		}
+	}
+	networks, err := backend.Networks(t.Context())
+	check(networks, err, []Network{{ID: "n1", Name: "a", MTU: 1442}, {ID: "n2", Name: "b"}})
+	named, err := backend.NetworksByName(t.Context(), "b")
+	check(named, err, []Network{{ID: "n2", Name: "b"}})
+	subnets, err := backend.Subnets(t.Context())
+	check(subnets, err, []Subnet{{ID: "s1", NetworkID: "n1", CIDR: "10.0.0.0/24", DNSServers: []string{"10.0.0.2"}}})
+	groups, err := backend.SecurityGroups(t.Context())
+	check(groups, err, []SecurityGroup{{ID: "g1", Name: "Default", Rules: []SecurityGroupRule{{ID: "r1", Ingress: true}}}})
+	routers, err := backend.Routers(t.Context())
+	check(routers, err, []Router{{ID: "r1", Name: "r", ExternalNetworkID: "n2", ExternalIP: "192.0.2.2", SNAT: true}})
+	floatingIPs, err := backend.FloatingIPs(t.Context())
+	check(floatingIPs, err, []FloatingIP{})
+	balancers, err := backend.LoadBalancers(t.Context())
+	check(balancers, err, []LoadBalancer{{ID: "b1", Name: "b", SubnetID: "s1", IP: "10.0.0.9", PortID: "p1"}})
+}
