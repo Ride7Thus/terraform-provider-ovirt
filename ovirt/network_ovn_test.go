@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -875,4 +876,63 @@ resource "ovirt_cluster" "c" {
 			{Config: config(`network_provider_id = "none"`), Check: resource.TestCheckResourceAttr("ovirt_cluster.c", "network_provider_id", "none")},
 		},
 	})
+}
+
+// The host refuses a network filter in OVN networks. The error has to have the reason,
+// without waiting for the timeout.
+func TestAccOvirtOVN_vmStartFailure(t *testing.T) {
+	testAccSkipUnlessSet(t, envTestOVN)
+	t.Setenv("OVIRT_LEGACY_NETWORK", "false")
+	o := testAccFindObjects(t)
+	name := testAccName("ovnf")
+	config := testAccOVN(o, name, "one", 1400, false, 22, "", "")
+	var profileID string
+	var started time.Time
+	resource.Test(t, resource.TestCase{
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		CheckDestroy:      resource.ComposeTestCheckFunc(testAccCheckVMDestroy, testAccCheckNetworkDestroy, testAccCheckOVNDestroy(t)),
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: func(s *terraform.State) error {
+					profileID = s.RootModule().Resources["ovirt_vnic_profile.p"].Primary.ID
+					return nil
+				},
+			},
+			{
+				PreConfig: func() {
+					system := testAccProvider.Meta().(*ovirtsdk4.Connection).SystemService()
+					var filterID string
+					for _, filter := range system.NetworkFiltersService().List().MustSend().MustFilters().Slice() {
+						if filter.MustName() == "vdsm-no-mac-spoofing" {
+							filterID = filter.MustId()
+						}
+					}
+					system.VnicProfilesService().ProfileService(profileID).Update().
+						Profile(ovirtsdk4.NewVnicProfileBuilder().
+							NetworkFilter(ovirtsdk4.NewNetworkFilterBuilder().Id(filterID).MustBuild()).MustBuild()).
+						MustSend()
+					started = time.Now()
+				},
+				Config: config + fmt.Sprintf(`
+resource "ovirt_vm" "vm" {
+  name        = "%[1]s"
+  cluster_id  = "%[2]s"
+  template_id = "%[3]s"
+  memory      = 512
+  nics {
+    name            = "eth0"
+    vnic_profile_id = ovirt_vnic_profile.p.id
+  }
+  depends_on = [ovirt_subnet.s]
+}
+`, name, o.clusterID, o.templateID),
+				ExpectError: regexp.MustCompile(`filterref\s+is\s+not\s+supported`),
+			},
+		},
+	})
+	if elapsed := time.Since(started); elapsed > 5*time.Minute {
+		t.Errorf("the failure took %s", elapsed)
+	}
 }

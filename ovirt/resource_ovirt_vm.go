@@ -516,7 +516,6 @@ type PowerSeq []string
 var vmGaranteeShutdown PowerSeq = []string{"check_down", "shutdown", "check_down", "stop", "check_down", "exit"}
 var vmOnlyShutdown = []string{"check_down", "shutdown", "check_down", "exit"}
 var vmForcePoweroff = []string{"check_down", "stop", "check_down", "exit"}
-var vmStart = []string{"check_up", "start", "check_up", "exit"}
 
 func vmPowerSeqStart(ctx context.Context, conn *ovirtsdk4.Connection, vmID string, seq PowerSeq, timeout time.Duration) (err error) {
 	var Vm *ovirtsdk4.Vm
@@ -524,14 +523,6 @@ func vmPowerSeqStart(ctx context.Context, conn *ovirtsdk4.Connection, vmID strin
 
 	downStateConf := &retry.StateChangeConf{
 		Target:     []string{string(ovirtsdk4.VMSTATUS_DOWN)},
-		Timeout:    timeout,
-		Delay:      10 * time.Second,
-		MinTimeout: 3 * time.Second,
-	}
-
-	upStateConf := &retry.StateChangeConf{
-		Target:     []string{string(ovirtsdk4.VMSTATUS_UP)},
-		Refresh:    VMStateRefreshFunc(conn, vmID),
 		Timeout:    timeout,
 		Delay:      10 * time.Second,
 		MinTimeout: 3 * time.Second,
@@ -572,26 +563,6 @@ loop:
 				err = fmt.Errorf("error %s VM (%s) before action: %w", seq[i-1], vmID, err)
 				break loop
 			}
-		case "check_up":
-			if i == 0 {
-				if Vm.MustStatus() == ovirtsdk4.VMSTATUS_UP {
-					break loop
-				}
-			} else if err == nil {
-				if _, err = upStateConf.WaitForStateContext(ctx); err == nil {
-					break loop
-				} else {
-					log.Printf("[DEBUG] Failed to wait for VM (%s) to become up after %s: %s", vmID, seq[i-1], err)
-					if ctx.Err() != nil {
-						return fmt.Errorf("stopped waiting for VM (%s) to be up: %w", vmID, ctx.Err())
-					}
-				}
-			} else {
-				err = fmt.Errorf("error %s VM (%s) before action: %w", seq[i-1], vmID, err)
-				break loop
-			}
-		case "start":
-			_, err = vmService.Start().Send()
 		case "shutdown":
 			_, err = vmService.Shutdown().Send()
 		case "stop":
@@ -1083,26 +1054,9 @@ func (c *providerContext) resourceOvirtVMCreate(ctx context.Context, d *schema.R
 		log.Printf("[DEBUG] Try to start VM (%s)", d.Id())
 
 		_, initialize := d.GetOk("initialization")
-		_, err = vmService.Start().UseInitialization(initialize).Send()
-		if err != nil {
+		if err := startVM(ctx, conn, d.Id(), vmService.Start().UseInitialization(initialize), d.Timeout(schema.TimeoutCreate)); err != nil {
 			return err
 		}
-		// Wait until vm is up
-		log.Printf("[DEBUG] Wait for VM (%s) status to become up", d.Id())
-
-		upStateConf := &retry.StateChangeConf{
-			Target:     []string{string(ovirtsdk4.VMSTATUS_UP)},
-			Refresh:    VMStateRefreshFunc(conn, d.Id()),
-			Timeout:    d.Timeout(schema.TimeoutCreate),
-			Delay:      10 * time.Second,
-			MinTimeout: 3 * time.Second,
-		}
-		_, err = upStateConf.WaitForStateContext(ctx)
-		if err != nil {
-			log.Printf("[DEBUG] Error waiting for VM (%s) to become up: %s", d.Id(), err)
-			return err
-		}
-
 		log.Printf("[DEBUG] VM (%s) status has became to up", d.Id())
 	}
 
@@ -1376,38 +1330,27 @@ func (c *providerContext) resourceOvirtVMUpdate(ctx context.Context, d *schema.R
 	if d.HasChange("status") && statusOK {
 		// Try to start VM
 		log.Printf("[DEBUG] Try to update runing status for VM (%s)", d.Id())
-		var vm_status ovirtsdk4.VmStatus
-
 		switch status {
 		case "up":
-			vm_status = ovirtsdk4.VMSTATUS_UP
-			_, err = vmService.Start().Send()
+			if err := startVM(ctx, conn, d.Id(), vmService.Start(), d.Timeout(schema.TimeoutUpdate)); err != nil {
+				return err
+			}
 		case "down":
-			vm_status = ovirtsdk4.VMSTATUS_DOWN
-			_, err = vmService.Stop().Send()
+			if _, err := vmService.Stop().Send(); err != nil {
+				return fmt.Errorf("failed to stop VM (%s): %w", d.Id(), err)
+			}
+			downStateConf := &retry.StateChangeConf{
+				Target:     []string{string(ovirtsdk4.VMSTATUS_DOWN)},
+				Refresh:    VMStateRefreshFunc(conn, d.Id()),
+				Timeout:    d.Timeout(schema.TimeoutUpdate),
+				Delay:      10 * time.Second,
+				MinTimeout: 3 * time.Second,
+			}
+			if _, err := downStateConf.WaitForStateContext(ctx); err != nil {
+				return fmt.Errorf("error waiting for VM (%s) to be down: %w", d.Id(), err)
+			}
 		}
-		if err != nil {
-			log.Printf("[DEBUG] Failed to change status for VM (%s)", d.Id())
-			return err
-		}
-
-		// Wait until vm is update status
-		log.Printf("[DEBUG] Wait for VM (%s) status to become %s", d.Id(), vm_status)
-
-		desiredStateConf := &retry.StateChangeConf{
-			Target:     []string{string(vm_status)},
-			Refresh:    VMStateRefreshFunc(conn, d.Id()),
-			Timeout:    d.Timeout(schema.TimeoutCreate),
-			Delay:      10 * time.Second,
-			MinTimeout: 3 * time.Second,
-		}
-		_, err = desiredStateConf.WaitForStateContext(ctx)
-		if err != nil {
-			log.Printf("[DEBUG] Error waiting for VM (%s) to become %s: %s", d.Id(), vm_status, err)
-			return err
-		}
-
-		log.Printf("[DEBUG] VM (%s) status has became to %s", d.Id(), vm_status)
+		log.Printf("[DEBUG] VM (%s) status has became to %s", d.Id(), status)
 	}
 
 	// Update VM initialization parameters
@@ -1442,7 +1385,7 @@ func (c *providerContext) resourceOvirtVMUpdate(ctx context.Context, d *schema.R
 
 	d.Partial(false)
 	if startAfterUpdate && !(d.HasChange("status") && status == "down") {
-		if err := vmPowerSeqStart(ctx, conn, d.Id(), vmStart, d.Timeout(schema.TimeoutUpdate)); err != nil {
+		if err := ensureVMUp(ctx, conn, d.Id(), d.Timeout(schema.TimeoutUpdate)); err != nil {
 			return fmt.Errorf("error to up VM %s after apply changes: %w", d.Id(), err)
 		}
 	}
