@@ -81,7 +81,7 @@ func TestClusterNetworkProviderPlan(t *testing.T) {
 			t.Errorf("%s: got %+v, want %+v", name, got, tc.want)
 		}
 	}
-	if providers := clusterNetworkProviders(noNetworkProvider); providers == nil || len(providers.Slice()) != 0 {
+	if providers := clusterNetworkProviders(none); providers == nil || len(providers.Slice()) != 0 {
 		t.Errorf("got %v, the engine needs an empty list to remove the provider", providers)
 	}
 }
