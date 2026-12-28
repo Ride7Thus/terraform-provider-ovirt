@@ -7,20 +7,34 @@
 package ovirt
 
 import (
+	"context"
+	"errors"
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
-func resourceOvirtNetwork() *schema.Resource {
+func resourceOvirtNetwork(c *providerContext) *schema.Resource {
 	return &schema.Resource{
-		Create: resourceOvirtNetworkCreate,
-		Read:   resourceOvirtNetworkRead,
-		Update: resourceOvirtNetworkUpdate,
-		Delete: resourceOvirtNetworkDelete,
+		CreateWithoutTimeout: withContext(c.resourceOvirtNetworkCreate),
+		ReadWithoutTimeout:   withContext(c.resourceOvirtNetworkRead),
+		UpdateWithoutTimeout: withContext(c.resourceOvirtNetworkUpdate),
+		DeleteWithoutTimeout: withContext(c.resourceOvirtNetworkDelete),
 		Importer: &schema.ResourceImporter{
-			State: schema.ImportStatePassthrough,
+			StateContext: c.resourceOvirtNetworkImport,
+		},
+		CustomizeDiff: func(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+			if len(d.Get("ovn").([]interface{})) == 0 {
+				return nil
+			}
+			if c.networks.legacy {
+				return legacyNetworkError("the block ovn")
+			}
+			if o, n := d.GetChange("mtu"); d.Id() != "" && o.(int) != 0 && n.(int) == 0 && d.NewValueKnown("mtu") {
+				return errors.New("mtu of an OVN network can be changed, but not removed")
+			}
+			return nil
 		},
 
 		Schema: map[string]*schema.Schema{
@@ -40,10 +54,18 @@ func resourceOvirtNetwork() *schema.Resource {
 				ForceNew: false,
 			},
 			"vlan_id": {
-				Type:     schema.TypeInt,
-				Optional: true,
-				ForceNew: false,
+				Type:          schema.TypeInt,
+				Optional:      true,
+				ForceNew:      false,
+				ConflictsWith: []string{"ovn"},
 			},
+			"cluster_ids": {
+				Type:        schema.TypeSet,
+				Optional:    true,
+				Elem:        &schema.Schema{Type: schema.TypeString},
+				Description: "Clusters the network is attached to as an optional one. Attachments to other clusters are left alone",
+			},
+			"ovn": ovnNetworkSchema(),
 			"mtu": {
 				Type:     schema.TypeInt,
 				Optional: true,
@@ -53,9 +75,12 @@ func resourceOvirtNetwork() *schema.Resource {
 	}
 }
 
-func resourceOvirtNetworkCreate(d *schema.ResourceData, meta interface{}) error {
+func (c *providerContext) resourceOvirtNetworkCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 
 	conn := meta.(*ovirtsdk4.Connection)
+	if isOVNNetwork(d) {
+		return c.createOVNNetwork(ctx, d, conn)
+	}
 	name := d.Get("name").(string)
 	datacenterID := d.Get("datacenter_id").(string)
 
@@ -96,11 +121,16 @@ func resourceOvirtNetworkCreate(d *schema.ResourceData, meta interface{}) error 
 	}
 
 	d.SetId(addResp.MustNetwork().MustId())
-	return resourceOvirtNetworkRead(d, meta)
+	if err := updateNetworkClusters(conn, d); err != nil {
+		return err
+	}
+	return c.resourceOvirtNetworkRead(ctx, d, meta)
 
 }
 
-func resourceOvirtNetworkUpdate(d *schema.ResourceData, meta interface{}) error {
+func (c *providerContext) resourceOvirtNetworkUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
+	// If the update fails, the state keeps the old values.
+	d.Partial(true)
 
 	conn := meta.(*ovirtsdk4.Connection)
 	networkService := conn.SystemService().NetworksService().NetworkService(d.Id())
@@ -149,16 +179,26 @@ func resourceOvirtNetworkUpdate(d *schema.ResourceData, meta interface{}) error 
 		return err
 	}
 
-	_, err = networkService.Update().Network(network).Send()
-
-	if err != nil {
+	if d.HasChangesExcept("cluster_ids", "ovn") {
+		// The engine refuses some changes of a network in use, so it is the first.
+		if _, err = networkService.Update().Network(network).Send(); err != nil {
+			return err
+		}
+	}
+	if isOVNNetwork(d) && d.HasChangesExcept("cluster_ids") {
+		if err := c.updateOVNNetwork(ctx, d, conn); err != nil {
+			return err
+		}
+	}
+	if err := updateNetworkClusters(conn, d); err != nil {
 		return err
 	}
+	d.Partial(false)
 
-	return resourceOvirtNetworkRead(d, meta)
+	return c.resourceOvirtNetworkRead(ctx, d, meta)
 }
 
-func resourceOvirtNetworkRead(d *schema.ResourceData, meta interface{}) error {
+func (c *providerContext) resourceOvirtNetworkRead(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 
 	conn := meta.(*ovirtsdk4.Connection)
 	getNetworkResp, err := conn.SystemService().NetworksService().
@@ -196,49 +236,30 @@ func resourceOvirtNetworkRead(d *schema.ResourceData, meta interface{}) error {
 	}
 
 	mtu, ok := network.Mtu()
-	if ok {
+	if ok && !isOVNNetwork(d) {
 		d.Set("mtu", mtu)
 	}
-
+	if err := readNetworkClusters(conn, d); err != nil {
+		return err
+	}
+	if isOVNNetwork(d) && !c.networks.legacy {
+		return c.readOVNNetwork(ctx, d, conn)
+	}
 	return nil
 }
 
-func resourceOvirtNetworkDelete(d *schema.ResourceData, meta interface{}) error {
+func (c *providerContext) resourceOvirtNetworkDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	conn := meta.(*ovirtsdk4.Connection)
+	if isOVNNetwork(d) {
+		return c.deleteOVNNetwork(ctx, d, conn)
+	}
+	return removeEngineNetwork(conn, d.Id())
+}
 
-	_, err := conn.SystemService().NetworksService().
-		NetworkService(d.Id()).Remove().Send()
+func removeEngineNetwork(conn *ovirtsdk4.Connection, id string) error {
+	_, err := conn.SystemService().NetworksService().NetworkService(id).Remove().Send()
 	if err != nil && !isNotFound(err) {
 		return err
 	}
 	return nil
-}
-
-func resourceOvirtNetworkImportState(d *schema.ResourceData,
-	meta interface{}) ([]*schema.ResourceData, error) {
-	conn := meta.(*ovirtsdk4.Connection)
-
-	resp, err := conn.SystemService().NetworksService().NetworkService(d.Id()).Get().Send()
-	if err != nil {
-		return nil, err
-	}
-	network, ok := resp.Network()
-	if !ok {
-		d.SetId("")
-		return nil, nil
-	}
-	d.Set("name", network.MustName())
-	d.Set("vlan_id", network.MustVlan())
-	d.Set("mtu", network.MustMtu())
-	if datacenter, ok := network.DataCenter(); ok {
-		if datacenterID, ok := datacenter.Id(); ok {
-			d.Set("datacenter_id", datacenterID)
-		} else {
-			return nil, fmt.Errorf("Network's datacenter_id does not exist")
-		}
-	}
-	if description, ok := network.Description(); ok {
-		d.Set("description", description)
-	}
-	return []*schema.ResourceData{d}, nil
 }

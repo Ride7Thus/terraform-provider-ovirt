@@ -20,7 +20,8 @@ The following arguments are supported:
 * `name` - (Required) A unique name of the vNIC profile. Changing this updates the vNIC profile's name.
 * `network_id` - (Required) The ID of network the vNIC profile applies to. Changing this creates a new vNIC profile.
 * `migratable` - (Optional) A flag to indicate whether `pass_through` vNIC is migratable. Default is `false`. Changing this updates the vNIC profile's migratable.
-* `port_mirroring` - (Optional) A flag to indicate whether port mirroring is enabled. Default is `false`. Changing this updates the vNIC profile's port mirroring.
+* `port_mirroring` - (Optional) A flag to indicate whether port mirroring is enabled. Default is `false`. Changing this updates the vNIC profile's port mirroring. Not possible for OVN networks.
+* `security_group_ids` - (Optional) The [security groups](security_group.md) of all vNICs with this profile, the default group if not set. A VM gets a change at its next start. Needs an OVN network and `legacy_network = false`.
 
 ## Attributes Reference
 

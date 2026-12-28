@@ -42,11 +42,11 @@ help:
 check: lint test test-examples ## All checks that need no engine, as CI runs them
 
 lint: ## gofmt and go vet
-	$(call go) sh -euc 'files=$$(gofmt -l main.go ovirt); \
+	$(call go) sh -euc 'files=$$(gofmt -l main.go internal ovirt); \
 		[ -z "$$files" ] || { echo "run make fmt:" $$files >&2; exit 1; }; go vet ./...'
 
 fmt: ## Format the code
-	$(call go) gofmt -w main.go ovirt
+	$(call go) gofmt -w main.go internal ovirt
 
 test: ## Unit tests with the race detector
 	$(call go) go test -race ./...

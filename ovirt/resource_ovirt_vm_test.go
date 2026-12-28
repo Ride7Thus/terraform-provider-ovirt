@@ -49,6 +49,10 @@ func TestAccOvirtVM_basic(t *testing.T) {
 	})
 }
 
+// testAccNICSets are nested sets the SDK writes as empty ones if there was no state
+// before, instead of leaving them out. A plan has no difference.
+var testAccNICSets = []string{"nics.0.security_group_ids", "nics.0.secondary_ip_addresses"}
+
 func TestAccOvirtVM_bootDevice(t *testing.T) {
 	o := testAccFindObjects(t)
 	name := testAccName("boot")
@@ -57,6 +61,7 @@ func TestAccOvirtVM_bootDevice(t *testing.T) {
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		IDRefreshName:     "ovirt_vm.vm",
+		IDRefreshIgnore:   testAccNICSets,
 		CheckDestroy:      testAccCheckVMDestroy,
 		Steps: []resource.TestStep{
 			{
@@ -81,6 +86,7 @@ func TestAccOvirtVM_noBootDevice(t *testing.T) {
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		IDRefreshName:     "ovirt_vm.vm",
+		IDRefreshIgnore:   testAccNICSets,
 		CheckDestroy:      testAccCheckVMDestroy,
 		Steps: []resource.TestStep{
 			{
@@ -158,6 +164,7 @@ func TestAccOvirtVM_template(t *testing.T) {
 		PreCheck:          func() { testAccPreCheck(t) },
 		ProviderFactories: testAccProviderFactories,
 		IDRefreshName:     "ovirt_vm.vm",
+		IDRefreshIgnore:   testAccNICSets,
 		CheckDestroy:      testAccCheckVMDestroy,
 		Steps: []resource.TestStep{
 			{

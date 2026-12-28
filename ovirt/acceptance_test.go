@@ -31,6 +31,10 @@ const (
 	// a machine that can be added to the cluster as a host
 	envTestHostAddress  = "OVIRT_TEST_HOST_ADDRESS"
 	envTestHostPassword = "OVIRT_TEST_HOST_PASSWORD"
+	// 1 if the engine has ovirt-provider-ovn and the tests can reach its API
+	envTestOVN = "OVIRT_TEST_OVN"
+	// a network provider that allows several addresses per vNIC, ovirt-provider-ovn 1.5.0
+	envTestOVNSecondaryIPs = "OVIRT_TEST_OVN_SECONDARY_IPS"
 	// <name>@<authz> of a directory user that is not in the engine yet
 	envTestUser = "OVIRT_TEST_USER"
 )
