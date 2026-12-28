@@ -109,6 +109,21 @@ resource "ovirt_floating_ip" "web" {
   depends_on = [ovirt_router_interface.app]
 }
 
+# what was not created here
+data "ovirt_security_groups" "default" {
+  name_regex = "^(?i)default$"
+}
+
+data "ovirt_network_providers" "all" {}
+
+output "default_security_group_id" {
+  value = data.ovirt_security_groups.default.security_groups[0].id
+}
+
+output "network_providers" {
+  value = data.ovirt_network_providers.all.network_providers[*].name
+}
+
 output "address" {
   value = ovirt_floating_ip.web.ip_address
 }

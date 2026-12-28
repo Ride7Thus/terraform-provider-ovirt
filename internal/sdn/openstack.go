@@ -20,6 +20,7 @@ import (
 	"github.com/gophercloud/gophercloud/v2/openstack/networking/v2/networks"
 	"github.com/gophercloud/gophercloud/v2/openstack/networking/v2/ports"
 	"github.com/gophercloud/gophercloud/v2/openstack/networking/v2/subnets"
+	"github.com/gophercloud/gophercloud/v2/pagination"
 )
 
 // OpenStackConfig is where and how to log in to the OpenStack compatible API.
@@ -142,22 +143,30 @@ func networkBody(network Network) body {
 	return b
 }
 
-func (o *openStack) NetworksByName(ctx context.Context, name string) ([]Network, error) {
-	pages, err := networks.List(o.network, networks.ListOpts{Name: name}).AllPages(ctx)
+// list returns the objects of all pages, label is their name in the response.
+func list[W, T any](ctx context.Context, pager pagination.Pager, label string, convert func(W) T) ([]T, error) {
+	page, err := pager.AllPages(ctx)
 	if err != nil {
 		return nil, translate(err)
 	}
-	var found []wireNetwork
-	if err := networks.ExtractNetworksInto(pages, &found); err != nil {
+	var found []W
+	if err := (gophercloud.Result{Body: page.GetBody()}).ExtractIntoSlicePtr(&found, label); err != nil {
 		return nil, err
 	}
-	var result []Network
+	result := make([]T, 0, len(found))
 	for _, w := range found {
-		if w.Name == name {
-			result = append(result, w.network())
-		}
+		result = append(result, convert(w))
 	}
 	return result, nil
+}
+
+func (o *openStack) Networks(ctx context.Context) ([]Network, error) {
+	return list(ctx, networks.List(o.network, networks.ListOpts{}), "networks", wireNetwork.network)
+}
+
+func (o *openStack) NetworksByName(ctx context.Context, name string) ([]Network, error) {
+	found, err := list(ctx, networks.List(o.network, networks.ListOpts{Name: name}), "networks", wireNetwork.network)
+	return slices.DeleteFunc(found, func(n Network) bool { return n.Name != name }), err
 }
 
 type extractor interface {
@@ -199,12 +208,14 @@ type wireSubnet struct {
 	DNSServers  []string `json:"dns_nameservers"`
 }
 
+func (w wireSubnet) subnet() Subnet { return Subnet(w) }
+
 func extractSubnet(r extractor) (*Subnet, error) {
 	var w wireSubnet
 	if err := r.ExtractIntoStructPtr(&w, "subnet"); err != nil {
 		return nil, translate(err)
 	}
-	subnet := Subnet(w)
+	subnet := w.subnet()
 	return &subnet, nil
 }
 
@@ -217,6 +228,10 @@ func subnetBody(subnet Subnet) body {
 		b["dns_nameservers"] = subnet.DNSServers
 	}
 	return b
+}
+
+func (o *openStack) Subnets(ctx context.Context) ([]Subnet, error) {
+	return list(ctx, subnets.List(o.network, subnets.ListOpts{}), "subnets", wireSubnet.subnet)
 }
 
 func (o *openStack) Subnet(ctx context.Context, id string) (*Subnet, error) {
@@ -288,20 +303,29 @@ type wireGroup struct {
 	Rules       []wireRule `json:"security_group_rules"`
 }
 
+func (w wireGroup) group() SecurityGroup {
+	group := SecurityGroup{ID: w.ID, Name: w.Name, Description: value(w.Description)}
+	for _, rule := range w.Rules {
+		group.Rules = append(group.Rules, rule.rule())
+	}
+	return group
+}
+
 func extractGroup(r extractor) (*SecurityGroup, error) {
 	var w wireGroup
 	if err := r.ExtractIntoStructPtr(&w, "security_group"); err != nil {
 		return nil, translate(err)
 	}
-	group := &SecurityGroup{ID: w.ID, Name: w.Name, Description: value(w.Description)}
-	for _, rule := range w.Rules {
-		group.Rules = append(group.Rules, rule.rule())
-	}
-	return group, nil
+	group := w.group()
+	return &group, nil
 }
 
 func groupBody(group SecurityGroup) body {
 	return body{"name": group.Name, "description": group.Description}
+}
+
+func (o *openStack) SecurityGroups(ctx context.Context) ([]SecurityGroup, error) {
+	return list(ctx, groups.List(o.network, groups.ListOpts{}), "security_groups", wireGroup.group)
 }
 
 func (o *openStack) SecurityGroup(ctx context.Context, id string) (*SecurityGroup, error) {
@@ -512,15 +536,11 @@ func (o *openStack) fixedIPs(ctx context.Context, networkID, ip string, secondar
 	case ip != "":
 		fixed = append(fixed, wireIP{IP: ip})
 	case len(secondary) > 0:
-		pages, err := subnets.List(o.network, subnets.ListOpts{NetworkID: networkID}).AllPages(ctx)
-		if err != nil {
-			return nil, translate(err)
-		}
-		found, err := subnets.ExtractSubnets(pages)
+		found, err := o.Subnets(ctx)
 		if err != nil {
 			return nil, err
 		}
-		i := slices.IndexFunc(found, func(s subnets.Subnet) bool { return s.NetworkID == networkID })
+		i := slices.IndexFunc(found, func(s Subnet) bool { return s.NetworkID == networkID })
 		if i < 0 {
 			return nil, fmt.Errorf("network %s has no subnet for the addresses %v", networkID, secondary)
 		}
@@ -592,21 +612,8 @@ func (o *openStack) changeIPs(ctx context.Context, id string, fixed []wireIP, de
 }
 
 func (o *openStack) floatingIPsOfPort(ctx context.Context, portID string) ([]FloatingIP, error) {
-	pages, err := floatingips.List(o.network, floatingips.ListOpts{PortID: portID}).AllPages(ctx)
-	if err != nil {
-		return nil, translate(err)
-	}
-	var found []wireFloatingIP
-	if err := floatingips.ExtractFloatingIPsInto(pages, &found); err != nil {
-		return nil, err
-	}
-	var result []FloatingIP
-	for _, w := range found {
-		if value(w.PortID) == portID {
-			result = append(result, w.floatingIP())
-		}
-	}
-	return result, nil
+	found, err := list(ctx, floatingips.List(o.network, floatingips.ListOpts{PortID: portID}), "floatingips", wireFloatingIP.floatingIP)
+	return slices.DeleteFunc(found, func(f FloatingIP) bool { return f.PortID != portID }), err
 }
 
 // attachFloatingIP changes only the port and its address, no port detaches it.
@@ -633,12 +640,8 @@ type wireRoute struct {
 	NextHop string `json:"nexthop"`
 }
 
-func extractRouter(r extractor) (*Router, error) {
-	var w wireRouter
-	if err := r.ExtractIntoStructPtr(&w, "router"); err != nil {
-		return nil, translate(err)
-	}
-	router := &Router{ID: w.ID, Name: w.Name, Description: w.Description}
+func (w wireRouter) router() Router {
+	router := Router{ID: w.ID, Name: w.Name, Description: w.Description}
 	if w.Gateway != nil {
 		router.ExternalNetworkID, router.SNAT = w.Gateway.NetworkID, w.Gateway.SNAT
 		if len(w.Gateway.FixedIPs) > 0 {
@@ -648,7 +651,16 @@ func extractRouter(r extractor) (*Router, error) {
 	for _, route := range w.Routes {
 		router.Routes = append(router.Routes, Route(route))
 	}
-	return router, nil
+	return router
+}
+
+func extractRouter(r extractor) (*Router, error) {
+	var w wireRouter
+	if err := r.ExtractIntoStructPtr(&w, "router"); err != nil {
+		return nil, translate(err)
+	}
+	router := w.router()
+	return &router, nil
 }
 
 // routerBody has all attributes: without the gateway or the routes an update would
@@ -667,6 +679,10 @@ func routerBody(router Router) body {
 		b["external_gateway_info"] = gateway
 	}
 	return b
+}
+
+func (o *openStack) Routers(ctx context.Context) ([]Router, error) {
+	return list(ctx, routers.List(o.network, routers.ListOpts{}), "routers", wireRouter.router)
 }
 
 func (o *openStack) Router(ctx context.Context, id string) (*Router, error) {
@@ -753,6 +769,10 @@ func floatingIPBody(floatingIP FloatingIP) body {
 	b := floatingIPTarget(floatingIP)
 	b["description"] = floatingIP.Description
 	return b
+}
+
+func (o *openStack) FloatingIPs(ctx context.Context) ([]FloatingIP, error) {
+	return list(ctx, floatingips.List(o.network, floatingips.ListOpts{}), "floatingips", wireFloatingIP.floatingIP)
 }
 
 func (o *openStack) FloatingIP(ctx context.Context, id string) (*FloatingIP, error) {

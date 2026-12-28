@@ -41,13 +41,22 @@ type wireBalancer struct {
 	PortID      string `json:"vip_port_id"`
 }
 
+func (w wireBalancer) balancer() LoadBalancer { return LoadBalancer(w) }
+
 func extractBalancer(r extractor) (*LoadBalancer, error) {
 	var w wireBalancer
 	if err := r.ExtractIntoStructPtr(&w, "loadbalancer"); err != nil {
 		return nil, translate(err)
 	}
-	balancer := LoadBalancer(w)
+	balancer := w.balancer()
 	return &balancer, nil
+}
+
+func (o *openStack) LoadBalancers(ctx context.Context) ([]LoadBalancer, error) {
+	if err := o.checkBalancer(); err != nil {
+		return nil, err
+	}
+	return list(ctx, loadbalancers.List(o.balancer, loadbalancers.ListOpts{}), "loadbalancers", wireBalancer.balancer)
 }
 
 func (o *openStack) LoadBalancer(ctx context.Context, id string) (*LoadBalancer, error) {

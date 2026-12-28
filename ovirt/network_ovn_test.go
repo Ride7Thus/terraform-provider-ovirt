@@ -720,3 +720,159 @@ func testAccCheckFloatingIPTarget(t *testing.T, resourceName, ip string) resourc
 		return nil
 	}
 }
+
+// The data sources find what the configuration creates. A network that is not in the
+// engine yet or in several data centers must not disturb.
+func TestAccOvirtOVN_dataSources(t *testing.T) {
+	testAccSkipUnlessSet(t, envTestOVN)
+	t.Setenv("OVIRT_LEGACY_NETWORK", "false")
+	o := testAccFindObjects(t)
+	name := testAccName("ovnd")
+	config := testAccOVN(o, name, "one", 1400, false, 22, `dns_servers = ["10.71.0.53", "10.71.0.54"]`, "") + fmt.Sprintf(`
+resource "ovirt_network" "ext" {
+  name          = "%[1]s-ext"
+  datacenter_id = "%[2]s"
+  ovn {}
+}
+
+resource "ovirt_subnet" "ext" {
+  network_id = ovirt_network.ext.id
+  name       = "%[1]s-ext"
+  cidr       = "192.0.2.0/24"
+  gateway_ip = "192.0.2.1"
+}
+
+resource "ovirt_router" "r" {
+  name                = "%[1]s"
+  external_network_id = ovirt_subnet.ext.network_id
+}
+
+resource "ovirt_floating_ip" "f" {
+  network_id  = ovirt_router.r.external_network_id
+  description = "%[1]s"
+}
+
+resource "ovirt_load_balancer" "b" {
+  name      = "%[1]s"
+  subnet_id = ovirt_subnet.s.id
+}
+
+data "ovirt_network_providers" "all" {}
+
+data "ovirt_networks" "n" {
+  name_regex = "^${ovirt_network.n.name}$"
+}
+
+data "ovirt_subnets" "s" {
+  network_id = ovirt_subnet.s.network_id
+}
+
+data "ovirt_subnets" "named" {
+  name_regex = "^${ovirt_subnet.ext.name}$"
+}
+
+data "ovirt_security_groups" "g" {
+  name_regex = "^${ovirt_security_group.g.name}$"
+}
+
+data "ovirt_security_groups" "default" {
+  name_regex = "^(?i)default$"
+}
+
+data "ovirt_routers" "r" {
+  name_regex = "^${ovirt_router.r.name}$"
+}
+
+data "ovirt_floating_ips" "f" {
+  network_id = ovirt_floating_ip.f.network_id
+  ip_address = ovirt_floating_ip.f.ip_address
+}
+
+data "ovirt_load_balancers" "b" {
+  name_regex = "^${ovirt_load_balancer.b.name}$"
+}
+`, name, o.datacenterID)
+	pair := func(data, list, attribute, resourceName, resourceAttribute string) resource.TestCheckFunc {
+		return resource.ComposeTestCheckFunc(
+			resource.TestCheckResourceAttr("data."+data, list+".#", "1"),
+			resource.TestCheckResourceAttrPair("data."+data, list+".0."+attribute, resourceName, resourceAttribute))
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		CheckDestroy:      resource.ComposeTestCheckFunc(testAccCheckNetworkDestroy, testAccCheckOVNDestroy(t)),
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttrPair("data.ovirt_networks.n", "networks.0.network_provider_id", "ovirt_network.n", "ovn.0.network_provider_id"),
+					resource.TestCheckTypeSetElemAttrPair("data.ovirt_network_providers.all", "network_providers.*.id", "ovirt_network.n", "ovn.0.network_provider_id"),
+					pair("ovirt_subnets.s", "subnets", "id", "ovirt_subnet.s", "id"),
+					pair("ovirt_subnets.s", "subnets", "network_id", "ovirt_network.n", "id"),
+					pair("ovirt_subnets.s", "subnets", "cidr", "ovirt_subnet.s", "cidr"),
+					resource.TestCheckResourceAttr("data.ovirt_subnets.s", "subnets.0.dns_servers.#", "2"),
+					pair("ovirt_subnets.named", "subnets", "id", "ovirt_subnet.ext", "id"),
+					pair("ovirt_security_groups.g", "security_groups", "id", "ovirt_security_group.g", "id"),
+					resource.TestCheckResourceAttr("data.ovirt_security_groups.default", "security_groups.#", "1"),
+					pair("ovirt_routers.r", "routers", "id", "ovirt_router.r", "id"),
+					pair("ovirt_routers.r", "routers", "external_ip_address", "ovirt_router.r", "external_ip_address"),
+					resource.TestCheckResourceAttrSet("data.ovirt_routers.r", "routers.0.external_network_id"),
+					pair("ovirt_floating_ips.f", "floating_ips", "id", "ovirt_floating_ip.f", "id"),
+					resource.TestCheckResourceAttr("data.ovirt_floating_ips.f", "floating_ips.0.attached", "false"),
+					pair("ovirt_load_balancers.b", "load_balancers", "id", "ovirt_load_balancer.b", "id"),
+					pair("ovirt_load_balancers.b", "load_balancers", "ip_address", "ovirt_load_balancer.b", "ip_address"),
+				),
+			},
+			{
+				Config: config + `
+data "ovirt_routers" "none" {
+  name_regex = "^no such router$"
+}
+`,
+				ExpectError: regexp.MustCompile("returned no results"),
+			},
+		},
+	})
+}
+
+// The default network provider of a cluster, through the engine only.
+func TestAccOvirtOVN_clusterProvider(t *testing.T) {
+	testAccSkipUnlessSet(t, envTestOVN)
+	o := testAccFindObjects(t)
+	name := testAccName("ovnc")
+	config := func(provider string) string {
+		return fmt.Sprintf(`
+resource "ovirt_datacenter" "dc" {
+  name  = "%[1]s"
+  local = false
+}
+
+data "ovirt_network_providers" "ovn" {}
+
+resource "ovirt_cluster" "c" {
+  name                  = "%[1]s"
+  datacenter_id         = ovirt_datacenter.dc.id
+  cpu_arch              = "%[2]s"
+  cpu_type              = "%[3]s"
+  compatibility_version = "%[4]s"
+  %[5]s
+}
+`, name, o.cpuArch, o.cpuType, o.latestVersion, provider)
+	}
+	const ovn = "network_provider_id = data.ovirt_network_providers.ovn.network_providers.0.id"
+	hasProvider := resource.TestCheckResourceAttrPair("ovirt_cluster.c", "network_provider_id", "data.ovirt_network_providers.ovn", "network_providers.0.id")
+	hasNone := resource.TestCheckResourceAttr("ovirt_cluster.c", "network_provider_id", "")
+	resource.Test(t, resource.TestCase{
+		PreCheck:          func() { testAccPreCheck(t) },
+		ProviderFactories: testAccProviderFactories,
+		CheckDestroy:      resource.ComposeTestCheckFunc(testAccCheckClusterDestroy, testAccCheckDataCenterDestroy),
+		Steps: []resource.TestStep{
+			{Config: config(""), Check: hasNone},
+			{Config: config(ovn), Check: hasProvider},
+			{ResourceName: "ovirt_cluster.c", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"ksm", "management_network_id"}},
+			// not configured: it stays as it is
+			{Config: config(""), Check: hasProvider},
+			{Config: config(`network_provider_id = "none"`), Check: resource.TestCheckResourceAttr("ovirt_cluster.c", "network_provider_id", "none")},
+		},
+	})
+}

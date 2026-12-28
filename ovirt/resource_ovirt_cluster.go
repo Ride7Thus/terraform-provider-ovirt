@@ -16,6 +16,10 @@ import (
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 )
 
+// noNetworkProvider stands for a cluster without a default network provider. The SDK
+// takes an empty string for an argument that is not set, and keeps the current value.
+const noNetworkProvider = "none"
+
 func resourceOvirtCluster() *schema.Resource {
 	return &schema.Resource{
 		Create: resourceOvirtClusterCreate,
@@ -113,6 +117,15 @@ func resourceOvirtCluster() *schema.Resource {
 				ForceNew:    false,
 				Description: "The compatibility version of the cluster",
 			},
+			"network_provider_id": {
+				Type:        schema.TypeString,
+				Optional:    true,
+				Computed:    true,
+				Description: "ID of the default external network provider, or none. A change requires a reinstallation of the hosts",
+				DiffSuppressFunc: func(_, before, after string, d *schema.ResourceData) bool {
+					return d.Id() != "" && before == "" && after == noNetworkProvider
+				},
+			},
 		},
 	}
 }
@@ -174,6 +187,9 @@ func resourceOvirtClusterCreate(d *schema.ResourceData, meta interface{}) error 
 		return err
 	}
 	clusterBuilder.Version(version)
+	if id := d.Get("network_provider_id").(string); id != "" {
+		clusterBuilder.ExternalNetworkProviders(clusterNetworkProviders(id))
+	}
 
 	addResp, err := conn.SystemService().ClustersService().
 		Add().
@@ -249,7 +265,28 @@ AfterNetwork:
 			fmt.Sprintf("%d.%d", ver.MustMajor(), ver.MustMinor()))
 	}
 
-	return nil
+	providersResp, err := conn.SystemService().ClustersService().ClusterService(d.Id()).
+		ExternalNetworkProvidersService().List().Send()
+	if err != nil {
+		return fmt.Errorf("failed to read the network provider of cluster %s: %w", d.Id(), err)
+	}
+	providerID := ""
+	if d.Get("network_provider_id").(string) == noNetworkProvider {
+		providerID = noNetworkProvider
+	}
+	if providers, ok := providersResp.Providers(); ok && len(providers.Slice()) > 0 {
+		providerID = providers.Slice()[0].MustId()
+	}
+	return d.Set("network_provider_id", providerID)
+}
+
+// clusterNetworkProviders is the one the engine supports, or none.
+func clusterNetworkProviders(id string) *ovirtsdk4.ExternalProviderSlice {
+	providers := new(ovirtsdk4.ExternalProviderSlice)
+	if id != noNetworkProvider {
+		providers.SetSlice([]*ovirtsdk4.ExternalProvider{ovirtsdk4.NewExternalProviderBuilder().Id(id).MustBuild()})
+	}
+	return providers
 }
 
 func resourceOvirtClusterUpdate(d *schema.ResourceData, meta interface{}) error {
@@ -327,6 +364,13 @@ func resourceOvirtClusterUpdate(d *schema.ResourceData, meta interface{}) error 
 			return err
 		}
 		paramCluster.Version(version)
+		attributeUpdate = true
+	}
+
+	// The engine leaves the provider as it is if the request has none, and marks the
+	// hosts for a reinstallation if it changes.
+	if d.HasChange("network_provider_id") {
+		paramCluster.ExternalNetworkProviders(clusterNetworkProviders(d.Get("network_provider_id").(string)))
 		attributeUpdate = true
 	}
 

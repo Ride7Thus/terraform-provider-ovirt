@@ -38,3 +38,4 @@ The following arguments are supported:
 * `description` - The description of oVirt Network
 * `vlan_id` - The vlan tag
 * `mtu` - The mtu of oVirt Network
+* `network_provider_id` - The ID of the external network provider, empty for a network of the hosts

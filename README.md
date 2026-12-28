@@ -167,11 +167,17 @@ provider "ovirt" {
   * ovirt_clusters
   * ovirt_datacenters
   * ovirt_disks
+  * ovirt_floating_ips
   * ovirt_hosts
+  * ovirt_load_balancers
   * ovirt_mac_pools
+  * ovirt_network_providers
   * ovirt_networks
   * ovirt_nics
+  * ovirt_routers
+  * ovirt_security_groups
   * ovirt_storagedomains
+  * ovirt_subnets
   * ovirt_templates
   * ovirt_users
   * ovirt_vms

@@ -90,6 +90,6 @@ ovirt-provider-ovn behind it is temporary and is to be replaced by an own API, w
 | OVN-4 | written | `ovirt_router` with interfaces, routes and an external gateway |
 | OVN-5 | written | `ovirt_floating_ip`, given to a vNIC |
 | OVN-6 | written | `ovirt_load_balancer` with listeners, members and health checks, floating IPs for it |
-| OVN-7 | open | Data sources of the objects above and of the network providers |
-| OVN-8 | open | Default network provider of `ovirt_cluster` |
+| OVN-7 | written | Data sources of the objects above and of the network providers. Not for listeners and members of load balancers |
+| OVN-8 | written | Default network provider of `ovirt_cluster` |
 | OVN-9 | written | Secondary IP addresses of vNICs, floating IPs for them. Needs ovirt-provider-ovn 1.5.0 |
