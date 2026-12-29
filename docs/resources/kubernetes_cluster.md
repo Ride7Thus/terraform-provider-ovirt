@@ -28,7 +28,8 @@ it is deleted.
 ## Argument Reference
 
 * `name` - (Required) The name, up to 40 lowercase letters, digits and `-`. Changing this creates a new cluster.
-* `kubernetes_version` - (Required) A minor version of Kubernetes the service has, e.g. `1.37`, see [ovirt_kubernetes_version](kubernetes_version.md). Changing this creates a new cluster.
+* `kubernetes_version` - (Required) A minor version of Kubernetes the service has, e.g. `1.37`, see [ovirt_kubernetes_version](kubernetes_version.md). The next one [upgrades](#upgrade) the cluster.
+* `upgrade_trigger` - (Optional) Any text. Another one replaces the control plane by one of the image the catalog has now, see [below](#upgrade).
 * `network` - (Required) The network of the cluster. Changing this creates a new cluster.
   * `vnic_profile_id` - (Required) The ID of the vNIC profile of the nodes, one of the network of the subnet.
   * `subnet_id` - (Required) The ID of the `ovirt_subnet` of the nodes. It has to be connected to a router with an external network.
@@ -49,28 +50,71 @@ it is deleted.
 * `tags` - (Optional) A map of tags. Keys with `ovks:` are reserved.
 * `network_provider_id` - (Optional) The ID of the external network provider in the engine, needed only if there are several. Changing this creates a new cluster.
 
-A change of anything but `ssh_authorized_keys`, `deletion_protection`, `delete_volumes` and `tags` replaces the cluster with everything
-in it. `deletion_protection` keeps that from happening too.
+A change of anything but `kubernetes_version`, `upgrade_trigger`, `ssh_authorized_keys`, `deletion_protection`, `delete_volumes` and
+`tags` replaces the cluster with everything in it. `deletion_protection` keeps that from happening too.
+
+With one VM in the control plane, the `max_size` of all node groups together is limited, to 10 unless the administrator of the service
+has set another number.
 
 If the creation fails, the next apply replaces the cluster. `deletion_protection` does not count for a cluster whose creation has failed.
+
+## Upgrade
+
+Another `kubernetes_version` upgrades the cluster in place, one minor version at a time. **There is no way back:** the plan fails for an
+older version, and for one that is not the next. Try the new version on another cluster first.
+
+The control plane VM is replaced and its data moves to the new one. The Kubernetes API does not answer for some minutes meanwhile, the
+pods on the nodes go on. The node groups keep their version until they are [upgraded](kubernetes_node_group.md#upgrade), after the
+cluster. With the ID of the template as `upgrade_trigger` of both, one apply does everything in this order, and also follows newer
+images of the same version:
+
+```hcl
+locals {
+  # both versions stay in the catalog until nothing uses the old one
+  version = ovirt_kubernetes_version.v1_37
+  image   = one([for i in local.version.images : i.template_id if i.os == "debian-13"])
+}
+
+resource "ovirt_kubernetes_cluster" "prod" {
+  # ...
+  os                 = "debian-13"
+  kubernetes_version = local.version.version
+  upgrade_trigger    = local.image
+}
+
+resource "ovirt_kubernetes_node_group" "web" {
+  # ...
+  kubernetes_cluster_id = ovirt_kubernetes_cluster.prod.id
+  upgrade_trigger       = local.image
+}
+```
+
+To upgrade to a newer image at a time of your choice, set `upgrade_trigger` to a text of your own instead, such as a date, and change it
+then. Without a newer image, nothing happens. Removing it upgrades nothing. Adding it to a cluster that exists, as after an import,
+counts as a change.
+
+If the new VM does not come up, the apply ends with the reason the service gives. Put another image of the same version into the catalog
+and change `upgrade_trigger`.
 
 ## Attributes Reference
 
 * `id` - The ID of the cluster
 * `status` - `ACTIVE` or another state of the service
 * `platform_version` - The release of Kubernetes, e.g. `1.37.5`
+* `upgrade_available` - Whether the catalog has another image for the control plane
 * `endpoint` - The URL of the Kubernetes API
 * `certificate_authority_data` - The CA certificate of the cluster, PEM in base64
 * `autoscaling_group_id` - The ID of the [autoscaling group](autoscaling_group.md) of the control plane
 * `load_balancer_id` - The ID of the load balancer of the Kubernetes API
 * `floating_ip_id` - The ID of the floating IP of the Kubernetes API
+* `data_disk_id` - The ID of the disk with all data of the cluster. It outlives the VM of the control plane; the cluster is lost without it
 
-These objects belong to the service, do not manage them with Terraform. For access to the cluster see
+These objects belong to the service, do not change them or manage them with Terraform. For access to the cluster see
 [ovirt_kubernetes_kubeconfig](../ephemeral-resources/kubernetes_kubeconfig.md).
 
 ## Timeouts
 
-`create` and `delete` are 60 minutes by default.
+`create`, `update` and `delete` are 60 minutes by default.
 
 ## Import
 

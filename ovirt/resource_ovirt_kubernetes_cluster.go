@@ -7,8 +7,11 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/customdiff"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
@@ -32,7 +35,6 @@ func kubernetesMinorVersionSchema() *schema.Schema {
 	return &schema.Schema{
 		Type:         schema.TypeString,
 		Required:     true,
-		ForceNew:     true,
 		ValidateFunc: validation.StringMatch(regexp.MustCompile(`^1\.(0|[1-9][0-9]{0,3})$`), "must be a minor version of Kubernetes, e.g. 1.37"),
 	}
 }
@@ -117,12 +119,15 @@ func kubernetesClusterFields() map[string]*schema.Schema {
 
 // kubernetesClusterAttributes are what the service tells about a cluster.
 func kubernetesClusterAttributes() map[string]*schema.Schema {
-	return computedFields(schema.TypeString, "status", "platform_version", "endpoint", "certificate_authority_data")
+	return mergeFields(
+		computedFields(schema.TypeString, "status", "platform_version", "endpoint", "certificate_authority_data"),
+		computedFields(schema.TypeBool, "upgrade_available"),
+	)
 }
 
 // kubernetesClusterResources are the objects of a cluster in other services.
 func kubernetesClusterResources() map[string]*schema.Schema {
-	return computedFields(schema.TypeString, "autoscaling_group_id", "load_balancer_id", "floating_ip_id")
+	return computedFields(schema.TypeString, "autoscaling_group_id", "load_balancer_id", "floating_ip_id", "data_disk_id")
 }
 
 func resourceOvirtKubernetesCluster(c *providerContext) *schema.Resource {
@@ -135,11 +140,13 @@ func resourceOvirtKubernetesCluster(c *providerContext) *schema.Resource {
 		Importer:             importWith(map[string]interface{}{"delete_volumes": false}),
 		Timeouts: &schema.ResourceTimeout{
 			Create: schema.DefaultTimeout(60 * time.Minute),
+			Update: schema.DefaultTimeout(60 * time.Minute),
 			Delete: schema.DefaultTimeout(60 * time.Minute),
 		},
-		CustomizeDiff: c.requireExtendedNetwork("ovirt_kubernetes_cluster"),
+		CustomizeDiff: customdiff.Sequence(c.requireExtendedNetwork("ovirt_kubernetes_cluster"), planKubernetesClusterUpgrade),
 		Schema: mergeFields(kubernetesClusterFields(), kubernetesClusterAttributes(), kubernetesClusterResources(), map[string]*schema.Schema{
 			"network_provider_id": networkProviderIDSchema(),
+			"upgrade_trigger":     upgradeTriggerSchema("Another value replaces the control plane by one of the image the catalog has now, for example the ID of its template"),
 			"delete_volumes": {
 				Type:        schema.TypeBool,
 				Optional:    true,
@@ -148,6 +155,69 @@ func resourceOvirtKubernetesCluster(c *providerContext) *schema.Resource {
 			},
 		}),
 	}
+}
+
+func upgradeTriggerSchema(description string) *schema.Schema {
+	return &schema.Schema{Type: schema.TypeString, Optional: true, Description: description}
+}
+
+// triggersUpgrade tells whether upgrade_trigger asks for another image.
+func triggersUpgrade(d interface {
+	Get(string) interface{}
+	HasChange(string) bool
+}) bool {
+	return d.HasChange("upgrade_trigger") && d.Get("upgrade_trigger").(string) != ""
+}
+
+// planUpgrade shows in the plan what another image changes.
+func planUpgrade(d *schema.ResourceDiff, computed ...string) error {
+	for _, key := range computed {
+		if err := d.SetNewComputed(key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// planKubernetesClusterUpgrade refuses a version the cluster cannot get. To replace the cluster
+// for it would delete everything in it.
+func planKubernetesClusterUpgrade(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	const key = "kubernetes_version"
+	if d.Id() == "" {
+		return nil
+	}
+	known := d.NewValueKnown(key)
+	newVersion := !known || d.HasChange(key)
+	if !newVersion && d.NewValueKnown("upgrade_trigger") && !triggersUpgrade(d) {
+		return nil
+	}
+	if known && newVersion && !replacesKubernetesCluster(d) {
+		before, after := d.GetChange(key)
+		switch step := kubernetesMinor(after) - kubernetesMinor(before); {
+		case step < 0:
+			return fmt.Errorf("%s: the cluster has %s, there is no way back to %s", key, before, after)
+		case step > 1:
+			return fmt.Errorf("%s: the cluster has %s, take the versions up to %s one at a time", key, before, after)
+		}
+	}
+	return planUpgrade(d, "platform_version", "upgrade_available")
+}
+
+// replacesKubernetesCluster tells whether there will be a new cluster, which can have any version.
+func replacesKubernetesCluster(d *schema.ResourceDiff) bool {
+	for key, field := range mergeFields(kubernetesClusterFields(), map[string]*schema.Schema{"network_provider_id": networkProviderIDSchema()}) {
+		if field.ForceNew && hasChange(d, key, field) {
+			return true
+		}
+	}
+	return false
+}
+
+// kubernetesMinor is the 37 of 1.37.
+func kubernetesMinor(version interface{}) int {
+	_, text, _ := strings.Cut(version.(string), ".")
+	minor, _ := strconv.Atoi(text)
+	return minor
 }
 
 func (c *providerContext) resourceOvirtKubernetesClusterCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
@@ -218,13 +288,33 @@ func (c *providerContext) setEngineNetwork(ctx context.Context, d *schema.Resour
 
 func (c *providerContext) resourceOvirtKubernetesClusterUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	d.Partial(true)
+	changes := changedFields(d, kubernetesClusterFields())
+	version, newVersion := changes["kubernetes_version"]
+	delete(changes, "kubernetes_version")
 	// delete_volumes alone is nothing for the service
-	if changes := changedFields(d, kubernetesClusterFields()); len(changes) > 0 {
+	if len(changes) > 0 {
 		if _, err := c.kubernetes.Update(ctx, changes, "clusters", d.Id()); err != nil {
 			return err
 		}
 	}
+	upgrade := newVersion || triggersUpgrade(d)
+	if upgrade {
+		request := service.Fields{}
+		if newVersion {
+			request["kubernetes_version"] = version
+		}
+		// without another image in the catalog, the service does nothing
+		if _, err := c.kubernetes.Create(ctx, request, "clusters", d.Id(), "upgrade"); err != nil {
+			return fmt.Errorf("failed to upgrade Kubernetes cluster %s: %w", d.Id(), err)
+		}
+	}
+	// what follows is no longer about the configuration of the cluster
 	d.Partial(false)
+	if upgrade {
+		if err := c.waitForKubernetesCluster(ctx, d.Id(), d.Timeout(schema.TimeoutUpdate)); err != nil {
+			return err
+		}
+	}
 	return c.resourceOvirtKubernetesClusterRead(ctx, d, meta)
 }
 
@@ -278,6 +368,9 @@ func (c *providerContext) waitForKubernetesCluster(ctx context.Context, id strin
 			status, _ := cluster["status"].(string)
 			if status == "FAILED" {
 				return cluster, status, fmt.Errorf("it is %s: %s", status, statusReason(cluster))
+			}
+			if reason, _ := cluster["status_reason"].(string); last == "" && reason != "" {
+				last = ", last reason: " + reason
 			}
 			return cluster, status, nil
 		},

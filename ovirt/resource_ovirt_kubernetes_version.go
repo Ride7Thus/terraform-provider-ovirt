@@ -15,8 +15,10 @@ import (
 )
 
 func kubernetesVersionFields() map[string]*schema.Schema {
+	version := kubernetesMinorVersionSchema()
+	version.ForceNew = true
 	return map[string]*schema.Schema{
-		"version": kubernetesMinorVersionSchema(),
+		"version": version,
 		"default_os": {
 			Type:         schema.TypeString,
 			Required:     true,

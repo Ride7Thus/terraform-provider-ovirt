@@ -32,7 +32,7 @@ resource "ovirt_kubernetes_node_group" "db" {
 * `name` - (Required) The name, up to 40 lowercase letters, digits and `-`. Changing this creates a new group.
 * `os` - (Optional) The operating system of the nodes, one of the images of the version of the cluster. The one of the cluster if not set. Changing this creates a new group.
 * `min_size` - (Required) The smallest number of nodes.
-* `max_size` - (Required) The largest number of nodes, at least 1.
+* `max_size` - (Required) The largest number of nodes, at least 1. The service limits the [sum of all groups](kubernetes_cluster.md#argument-reference) of a cluster with one VM in the control plane.
 * `desired_size` - (Optional) The number of nodes. If it is not set, a new group has `min_size` nodes, and later Terraform leaves the number as it is, within the limits. With `autoscaling`, it is only the number a new group starts with.
 * `autoscaling` - (Optional) Let the number of nodes follow the pods, from `min_size` to `max_size`: nodes are added for pods without room, and removed when they are hardly used. Default is `false`. When you turn it off, `desired_size` counts again.
 * `cpu` - (Required) The vCPUs of a node.
@@ -67,7 +67,10 @@ resource "ovirt_kubernetes_node_group" "web" {
 }
 ```
 
-The plan shows a change of `upgrade_trigger` and of `platform_version`. To upgrade at a time of your choice, set it to a text of your own
+After an [upgrade of the cluster](kubernetes_cluster.md#upgrade), the nodes also get its version of Kubernetes. Until then they keep
+theirs, for up to three minor versions.
+
+The plan shows a change of `upgrade_trigger`, `kubernetes_version` and `platform_version`. To upgrade at a time of your choice, set it to a text of your own
 instead, such as a date, and change it then. Removing it upgrades nothing. Adding it to a group that exists, as after an import, counts as
 a change.
 

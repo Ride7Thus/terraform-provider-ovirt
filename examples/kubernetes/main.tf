@@ -63,6 +63,8 @@ resource "ovirt_vnic_profile" "nodes" {
 resource "ovirt_kubernetes_cluster" "prod" {
   name               = "prod"
   kubernetes_version = ovirt_kubernetes_version.v1_37.version
+  # another template in the catalog replaces the control plane, before the nodes
+  upgrade_trigger = local.templates["debian-13"]
 
   network {
     vnic_profile_id     = ovirt_vnic_profile.nodes.id

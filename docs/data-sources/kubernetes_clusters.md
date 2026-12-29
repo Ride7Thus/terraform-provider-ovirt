@@ -28,6 +28,7 @@ It is an error if nothing matches.
 * `status_reason` - Why it has this status, may be empty
 * `kubernetes_version` - The minor version of Kubernetes
 * `platform_version` - The release of Kubernetes
+* `upgrade_available` - Whether the catalog has another image for the control plane
 * `os` - The operating system of the control plane, and of node groups that set none
 * `endpoint` - The URL of the Kubernetes API, empty until there is one
 * `certificate_authority_data` - The CA certificate of the cluster, PEM in base64

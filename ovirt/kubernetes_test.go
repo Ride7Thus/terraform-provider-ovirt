@@ -3,6 +3,8 @@ package ovirt
 import (
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -39,24 +41,61 @@ func testAccCheckKubernetesDestroy(t *testing.T) resource.TestCheckFunc {
 	}
 }
 
+// testAccKubernetesVersions returns the versions the service supports, and the images of those
+// in its catalog that clusters can be made of, by their operating system.
+func testAccKubernetesVersions(t *testing.T) (supported []string, catalog map[string]map[string]string) {
+	t.Helper()
+	testAccConnection(t)
+	info, err := testAccProviderContext.kubernetes.Get(t.Context(), "info")
+	if err != nil {
+		t.Fatal(err)
+	}
+	versions, _ := info["kubernetes_versions"].([]interface{})
+	for _, version := range versions {
+		supported = append(supported, version.(string))
+	}
+	rows, err := testAccProviderContext.kubernetes.List(t.Context(), "kubernetes-versions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog = map[string]map[string]string{}
+	for _, row := range rows {
+		images := map[string]string{}
+		if row["status"] == "available" {
+			for _, item := range row["images"].([]interface{}) {
+				image := item.(map[string]interface{})
+				images[image["os"].(string)] = image["patch"].(string)
+			}
+		}
+		catalog[row["version"].(string)] = images
+	}
+	return supported, catalog
+}
+
 // No cluster can be made of this version: the template is not one with a node.
 func TestAccOvirtKubernetes_version(t *testing.T) {
 	template := testAccSkipUnlessSet(t, envTestKubernetesSubnet, envTestTemplate)[1]
+	supported, catalog := testAccKubernetesVersions(t)
+	free := slices.IndexFunc(supported, func(version string) bool { return catalog[version] == nil })
+	if free < 0 {
+		t.Skipf("the catalog has all versions the service supports: %v", supported)
+	}
+	minor := supported[free]
 	config := func(status, defaultOS string, systems ...string) string {
 		images := ""
 		for _, name := range systems {
 			images += fmt.Sprintf(`
   images {
     os          = "%s"
-    patch       = "1.9999.%d"
+    patch       = "%s.%d"
     template_id = "%s"
-  }`, name, len(systems), template)
+  }`, name, minor, len(systems), template)
 		}
 		return fmt.Sprintf(`
 resource "ovirt_kubernetes_version" "v" {
-  version    = "1.9999"
-  status     = "%s"
-  default_os = "%s"%s
+  version    = "%[1]s"
+  status     = "%[2]s"
+  default_os = "%[3]s"%[4]s
 }
 
 data "ovirt_kubernetes_versions" "d" {
@@ -64,9 +103,9 @@ data "ovirt_kubernetes_versions" "d" {
 }
 
 output "patch" {
-  value = one([for v in data.ovirt_kubernetes_versions.d.kubernetes_versions : v.patch if v.version == "1.9999"])
+  value = one([for v in data.ovirt_kubernetes_versions.d.kubernetes_versions : v.patch if v.version == "%[1]s"])
 }
-`, status, defaultOS, images)
+`, minor, status, defaultOS, images)
 	}
 	const version = "ovirt_kubernetes_version.v"
 	resource.Test(t, resource.TestCase{
@@ -78,7 +117,7 @@ output "patch" {
 				Config: config("available", "tfacc-1", "tfacc-1", "tfacc-2"),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(version, "images.#", "2"),
-					resource.TestCheckOutput("patch", "1.9999.2"),
+					resource.TestCheckOutput("patch", minor+".2"),
 				),
 			},
 			{ResourceName: version, ImportState: true, ImportStateVerify: true},
@@ -86,11 +125,22 @@ output "patch" {
 				Config: config("deprecated", "tfacc-3", "tfacc-3"),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(version, "images.#", "1"),
-					resource.TestCheckOutput("patch", "1.9999.1"),
+					resource.TestCheckOutput("patch", minor+".1"),
 				),
 			},
 		},
 	})
+}
+
+// testAccSameValue checks that an ID stays the same from step to step.
+func testAccSameValue(id *string) resource.CheckResourceAttrWithFunc {
+	return func(value string) error {
+		if *id != "" && *id != value {
+			return errors.New("it has been replaced")
+		}
+		*id = value
+		return nil
+	}
 }
 
 func TestAccOvirtKubernetes_basic(t *testing.T) {
@@ -144,15 +194,7 @@ data "ovirt_kubernetes_clusters" "d" {
 	}
 	const cluster, group = "ovirt_kubernetes_cluster.c", "ovirt_kubernetes_node_group.g"
 	var clusterID, groupID string
-	same := func(id *string) resource.CheckResourceAttrWithFunc {
-		return func(value string) error {
-			if *id != "" && *id != value {
-				return errors.New("it has been replaced")
-			}
-			*id = value
-			return nil
-		}
-	}
+	same := testAccSameValue
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV5ProviderFactories: testAccServerFactories,
@@ -231,8 +273,8 @@ data "ovirt_kubernetes_clusters" "d" {
 	})
 }
 
-// Both groups have an image of their own. Only the one with the trigger gets the new image,
-// in the same apply as the catalog.
+// Both groups have an image of their own. The cluster and the one with the trigger get the new
+// image, in the same apply as the catalog.
 func TestAccOvirtKubernetes_upgrade(t *testing.T) {
 	values := testAccSkipUnlessSet(t, envTestKubernetesSubnet, envTestKubernetesExternal, envTestVnicProfile, envTestKubernetesImages)
 	t.Setenv("OVIRT_LEGACY_NETWORK", "false")
@@ -264,6 +306,7 @@ resource "ovirt_kubernetes_version" "v" {
 resource "ovirt_kubernetes_cluster" "c" {
   name               = "%[1]s"
   kubernetes_version = ovirt_kubernetes_version.v.version
+  upgrade_trigger    = one([for i in ovirt_kubernetes_version.v.images : i.template_id if i.os == "tfacc-1"])
   network {
     subnet_id           = "%[5]s"
     external_network_id = "%[6]s"
@@ -294,7 +337,8 @@ resource "ovirt_kubernetes_node_group" "two" {
 }
 `, name, releases[0][:strings.LastIndex(releases[0], ".")], releases[image], templates[image], values[0], values[1], values[2])
 	}
-	const one, two = "ovirt_kubernetes_node_group.one", "ovirt_kubernetes_node_group.two"
+	const cluster, one, two = "ovirt_kubernetes_cluster.c", "ovirt_kubernetes_node_group.one", "ovirt_kubernetes_node_group.two"
+	var id string
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV5ProviderFactories: testAccServerFactories,
@@ -305,6 +349,9 @@ resource "ovirt_kubernetes_node_group" "two" {
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(one, "os", "tfacc-1"),
 					resource.TestCheckResourceAttr(two, "os", "tfacc-2"),
+					resource.TestCheckResourceAttr(cluster, "platform_version", releases[0]),
+					resource.TestCheckResourceAttrSet(cluster, "data_disk_id"),
+					resource.TestCheckResourceAttrWith(cluster, "id", testAccSameValue(&id)),
 					resource.TestCheckResourceAttr(one, "platform_version", releases[0]),
 					resource.TestCheckResourceAttr(one, "upgrade_available", "false"),
 				),
@@ -312,6 +359,10 @@ resource "ovirt_kubernetes_node_group" "two" {
 			{
 				Config: config(1),
 				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(cluster, "status", "ACTIVE"),
+					resource.TestCheckResourceAttr(cluster, "platform_version", releases[1]),
+					resource.TestCheckResourceAttr(cluster, "upgrade_available", "false"),
+					resource.TestCheckResourceAttrWith(cluster, "id", testAccSameValue(&id)),
 					resource.TestCheckResourceAttr(one, "status", "ACTIVE"),
 					resource.TestCheckResourceAttr(one, "platform_version", releases[1]),
 					resource.TestCheckResourceAttr(one, "upgrade_available", "false"),
@@ -324,6 +375,74 @@ resource "ovirt_kubernetes_node_group" "two" {
 				Check:        resource.TestCheckResourceAttr(two, "upgrade_available", "true"),
 			},
 			{ResourceName: one, ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"upgrade_trigger"}},
+		},
+	})
+}
+
+// The next minor version is for the cluster first, then for the node group, in one apply.
+func TestAccOvirtKubernetes_nextVersion(t *testing.T) {
+	ids := testAccSkipUnlessSet(t, envTestKubernetesSubnet, envTestKubernetesExternal, envTestVnicProfile)
+	t.Setenv("OVIRT_LEGACY_NETWORK", "false")
+	_, catalog := testAccKubernetesVersions(t)
+	var before, after, system string
+	for version, images := range catalog {
+		next := fmt.Sprintf("1.%d", kubernetesMinor(version)+1)
+		for name := range images {
+			if catalog[next][name] != "" {
+				before, after, system = version, next, name
+			}
+		}
+	}
+	if before == "" {
+		t.Skip("the catalog has no version and the next one with images of the same operating system")
+	}
+	name := testAccName("k8snext")
+	config := func(version string) string {
+		return fmt.Sprintf(`
+resource "ovirt_kubernetes_cluster" "c" {
+  name               = "%[1]s"
+  kubernetes_version = "%[2]s"
+  os                 = "%[3]s"
+  network {
+    subnet_id           = "%[4]s"
+    external_network_id = "%[5]s"
+    vnic_profile_id     = "%[6]s"
+  }
+}
+
+resource "ovirt_kubernetes_node_group" "g" {
+  kubernetes_cluster_id = ovirt_kubernetes_cluster.c.id
+  name                  = "workers"
+  min_size              = 1
+  max_size              = 2
+  cpu                   = 1
+  memory_gb             = 2
+  disk_size_gb          = 40
+  upgrade_trigger       = ovirt_kubernetes_cluster.c.kubernetes_version
+}
+`, name, version, system, ids[0], ids[1], ids[2])
+	}
+	const cluster, group = "ovirt_kubernetes_cluster.c", "ovirt_kubernetes_node_group.g"
+	var clusterID, groupID string
+	check := func(version string) resource.TestCheckFunc {
+		return resource.ComposeTestCheckFunc(
+			resource.TestCheckResourceAttr(cluster, "status", "ACTIVE"),
+			resource.TestCheckResourceAttr(cluster, "platform_version", catalog[version][system]),
+			resource.TestCheckResourceAttr(group, "kubernetes_version", version),
+			resource.TestCheckResourceAttr(group, "platform_version", catalog[version][system]),
+			resource.TestCheckResourceAttrWith(cluster, "id", testAccSameValue(&clusterID)),
+			resource.TestCheckResourceAttrWith(group, "id", testAccSameValue(&groupID)),
+		)
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV5ProviderFactories: testAccServerFactories,
+		CheckDestroy:             testAccCheckKubernetesDestroy(t),
+		Steps: []resource.TestStep{
+			{Config: config(before), Check: check(before)},
+			{Config: config(after), Check: check(after)},
+			// it can still be destroyed with this configuration
+			{Config: config(before), ExpectError: regexp.MustCompile("there is no way back")},
 		},
 	})
 }

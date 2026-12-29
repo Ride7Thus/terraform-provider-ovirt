@@ -137,15 +137,14 @@ func resourceOvirtKubernetesNodeGroup(c *providerContext) *schema.Resource {
 			if err := planSizes(d, desired); err != nil {
 				return err
 			}
-			return planNodeGroupUpgrade(d)
+			if d.Id() == "" || d.NewValueKnown("upgrade_trigger") && !triggersUpgrade(d) {
+				return nil
+			}
+			return planUpgrade(d, "kubernetes_version", "platform_version", "upgrade_available")
 		},
 		Schema: mergeFields(kubernetesNodeGroupFields(), kubernetesScalingFields(), kubernetesNodeGroupAttributes(), map[string]*schema.Schema{
 			"kubernetes_cluster_id": kubernetesClusterIDSchema(),
-			"upgrade_trigger": {
-				Type:        schema.TypeString,
-				Optional:    true,
-				Description: "Another value replaces the nodes by ones of the image the catalog has now, for example the ID of its template",
-			},
+			"upgrade_trigger":       upgradeTriggerSchema("Another value replaces the nodes by ones of the image the catalog has now, for example the ID of its template"),
 			"force_delete": {
 				Type:        schema.TypeBool,
 				Optional:    true,
@@ -154,20 +153,6 @@ func resourceOvirtKubernetesNodeGroup(c *providerContext) *schema.Resource {
 			},
 		}),
 	}
-}
-
-// planNodeGroupUpgrade shows in the plan that the nodes get another image.
-func planNodeGroupUpgrade(d *schema.ResourceDiff) error {
-	const key = "upgrade_trigger"
-	if d.Id() == "" || d.NewValueKnown(key) && (!d.HasChange(key) || d.Get(key).(string) == "") {
-		return nil
-	}
-	for _, computed := range []string{"platform_version", "upgrade_available"} {
-		if err := d.SetNewComputed(computed); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (c *providerContext) resourceOvirtKubernetesNodeGroupCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
@@ -224,7 +209,7 @@ func (c *providerContext) resourceOvirtKubernetesNodeGroupUpdate(ctx context.Con
 		}
 	}
 	// without another image in the catalog, the service does nothing
-	upgrade := d.HasChange("upgrade_trigger") && d.Get("upgrade_trigger").(string) != ""
+	upgrade := triggersUpgrade(d)
 	if upgrade {
 		if _, err := c.kubernetes.Create(ctx, nil, "node-groups", d.Id(), "upgrade"); err != nil {
 			return fmt.Errorf("failed to upgrade node group %s: %w", d.Id(), err)

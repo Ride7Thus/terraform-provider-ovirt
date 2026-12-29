@@ -16,12 +16,12 @@ import (
 	"github.com/ovirt/terraform-provider-ovirt/internal/sdn"
 )
 
-const fakeCluster = `{"id":"c","name":"prod","status":"%s","status_reason":%s,"kubernetes_version":"1.37","os":"debian-13","platform_version":"1.37.5",
+const fakeCluster = `{"id":"c","name":"prod","status":"%s","status_reason":%s,"kubernetes_version":"1.37","os":"debian-13","platform_version":"1.37.5","upgrade_available":false,
 	"endpoint":"https://203.0.113.10:6443","certificate_authority_data":"Y2E=","control_plane":{"replicas":1,"cpu":2,"memory_gb":4,"disk_size_gb":40},
 	"network":{"vnic_profile_id":"p","subnet_id":"s","vip_subnet_id":null,"external_network_id":"ovn-e","pod_cidr":"10.244.0.0/16","service_cidr":"10.96.0.0/12"},
 	"ovirt_cluster_id":null,"ssh_authorized_keys":%s,"deletion_protection":%t,"tags":%s,"health":{"issues":[]},
 	"progress":[{"step":"Certificates","state":"Done","message":null},{"step":"LoadBalancer","state":"Failed","message":"no address is free"}],
-	"resources":{"autoscaling_group_id":"g","load_balancer_id":"lb","floating_ip_id":null}}`
+	"resources":{"autoscaling_group_id":"g","load_balancer_id":"lb","floating_ip_id":null,"data_disk_id":"d"}}`
 
 func fakeClusterConfig() map[string]interface{} {
 	return map[string]interface{}{
@@ -81,7 +81,7 @@ func TestKubernetesCluster(t *testing.T) {
 	config["control_plane"] = []interface{}{map[string]interface{}{"cpu": 2}}
 	config["ssh_authorized_keys"], config["deletion_protection"], config["tags"] = []interface{}{"ssh-ed25519 A"}, true, map[string]interface{}{"a": "b"}
 	state := applyResourceWith(t, r, conn, nil, config)
-	for key, want := range map[string]string{"network.0.external_network_id": "e", "network_provider_id": "p", "os": "debian-13", "endpoint": "https://203.0.113.10:6443", "load_balancer_id": "lb", "floating_ip_id": "",
+	for key, want := range map[string]string{"network.0.external_network_id": "e", "network_provider_id": "p", "os": "debian-13", "endpoint": "https://203.0.113.10:6443", "load_balancer_id": "lb", "floating_ip_id": "", "data_disk_id": "d", "upgrade_available": "false",
 		"network.0.pod_cidr": "10.244.0.0/16"} {
 		if got := state.Attributes[key]; got != want {
 			t.Errorf("%s is %q, want %q", key, got, want)
@@ -101,6 +101,86 @@ func TestKubernetesCluster(t *testing.T) {
 			"network":{"vnic_profile_id":"p","subnet_id":"s","external_network_id":"ovn-e","pod_cidr":"10.244.0.0/16","service_cidr":"10.96.0.0/12"},
 			"ssh_authorized_keys":["ssh-ed25519 A"],"deletion_protection":true,"tags":{"a":"b"}}`,
 		`PATCH clusters/c {"ssh_authorized_keys":[],"deletion_protection":false,"tags":{}}`)
+}
+
+// fakeClusterOf is a cluster that works, with this version.
+func fakeClusterOf(version string) string {
+	return strings.ReplaceAll(fmt.Sprintf(fakeCluster, "ACTIVE", "null", `[]`, false, `{}`), "1.37", version)
+}
+
+func TestKubernetesClusterUpgrade(t *testing.T) {
+	old, updated := fakeClusterOf("1.36"), fakeClusterOf("1.37")
+	c, requests := fakeService(t, map[string][]string{
+		"POST clusters": {old},
+		// created, read, read after the new trigger, then the new version while it is made and when it works
+		"GET clusters/c":          {old, old, old, old, strings.Replace(updated, "ACTIVE", "UPDATING", 1), updated},
+		"PATCH clusters/c":        {updated},
+		"POST clusters/c/upgrade": {old},
+	})
+	_, conn := useFakeOVN(t, c)
+	r := resourceOvirtKubernetesCluster(c)
+	config := fakeClusterConfig()
+	config["kubernetes_version"], config["upgrade_trigger"] = "1.36", "template 1"
+	state := applyResourceWith(t, r, conn, nil, config)
+
+	config["upgrade_trigger"] = "template 2"
+	state = applyResourceWith(t, r, conn, state, config)
+
+	config["kubernetes_version"], config["upgrade_trigger"], config["deletion_protection"] = "1.37", "template 3", true
+	diff, err := r.Diff(t.Context(), state, terraform.NewResourceConfigRaw(config), conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if release := diff.Attributes["platform_version"]; release == nil || !release.NewComputed || diff.RequiresNew() {
+		t.Errorf("the plan does not show the upgrade: %v", diff)
+	}
+	state, diags := r.Apply(t.Context(), state, diff, conn)
+	if diags.HasError() || state.Attributes["status"] != "ACTIVE" || state.Attributes["platform_version"] != "1.37.5" {
+		t.Errorf("got %v, %v", state, diags)
+	}
+	// without a trigger there is nothing to do
+	config["deletion_protection"] = false
+	delete(config, "upgrade_trigger")
+	state.Attributes["deletion_protection"] = "false"
+	applyResourceWith(t, r, conn, state, config)
+	got := requests()
+	if len(got) != 4 {
+		t.Fatalf("got %s", strings.Join(got, "\n"))
+	}
+	checkRequests(t, got[1:], "POST clusters/c/upgrade {}", `PATCH clusters/c {"deletion_protection":true}`,
+		`POST clusters/c/upgrade {"kubernetes_version":"1.37"}`)
+}
+
+// A cluster is never replaced because of its version.
+func TestKubernetesClusterUpgradePlan(t *testing.T) {
+	c, _ := fakeService(t, map[string][]string{"POST clusters": {fakeClusterOf("1.36")}, "GET clusters/c": {fakeClusterOf("1.36")}})
+	_, conn := useFakeOVN(t, c)
+	r := resourceOvirtKubernetesCluster(c)
+	config := fakeClusterConfig()
+	config["kubernetes_version"] = "1.36"
+	state := applyResourceWith(t, r, conn, nil, config)
+	for _, tc := range []struct{ version, name, want string }{
+		{"1.35", "prod", "there is no way back to 1.35"},
+		{"1.38", "prod", "one at a time"},
+		{"1.38", "other", ""},
+	} {
+		config["kubernetes_version"], config["name"] = tc.version, tc.name
+		diff, err := r.Diff(t.Context(), state, terraform.NewResourceConfigRaw(config), conn)
+		if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want %q", tc.version, err, tc.want)
+		}
+		if err == nil && !diff.RequiresNew() {
+			t.Errorf("another name does not replace the cluster: %v", diff)
+		}
+	}
+}
+
+func TestKubernetesClusterUpgradeFails(t *testing.T) {
+	waiting := strings.Replace(fmt.Sprintf(fakeCluster, "UPDATING", `"The new control plane node is not ready yet"`, `[]`, false, `{}`), `"Failed"`, `"Done"`, 1)
+	c, _ := fakeService(t, map[string][]string{"GET clusters/c": {waiting}})
+	if err := c.waitForKubernetesCluster(t.Context(), "c", 1e9); err == nil || !strings.Contains(err.Error(), "last reason: The new control plane node is not ready yet") {
+		t.Errorf("got %v", err)
+	}
 }
 
 func TestKubernetesClusterLegacy(t *testing.T) {
@@ -277,8 +357,11 @@ func TestKubernetesNodeGroupUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version := diff.Attributes["platform_version"]; version == nil || !version.NewComputed || diff.RequiresNew() {
-		t.Errorf("the plan does not show the upgrade: %v", diff)
+	// the version may be another one as well, after an upgrade of the cluster
+	for _, key := range []string{"kubernetes_version", "platform_version"} {
+		if version := diff.Attributes[key]; version == nil || !version.NewComputed || diff.RequiresNew() {
+			t.Errorf("the plan does not show the upgrade: %v", diff)
+		}
 	}
 	state = applyResource(t, r, state, config)
 	delete(config, "upgrade_trigger")
