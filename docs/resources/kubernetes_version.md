@@ -1,0 +1,48 @@
+# ovirt\_kubernetes\_version
+
+Manages a version of Kubernetes in the catalog of `ovirt-k8s-service`: the templates its nodes are made from.
+
+Needs `ovirt-k8s-service` on the host of the engine, see the [provider configuration](../index.md#kubernetes).
+
+## Example Usage
+
+```hcl
+resource "ovirt_kubernetes_version" "v1_37" {
+  version    = "1.37"
+  default_os = "debian-13"
+
+  images {
+    os          = "debian-13"
+    patch       = "1.37.5"
+    template_id = var.debian_template_id
+  }
+  images {
+    os          = "rocky-9"
+    patch       = "1.37.5"
+    template_id = var.rocky_template_id
+  }
+}
+```
+
+## Argument Reference
+
+* `version` - (Required) The minor version, e.g. `1.37`. Changing this creates a new version.
+* `default_os` - (Required) The operating system of clusters that set none, one of `images`.
+* `images` - (Required) An image, can be repeated for other operating systems.
+  * `os` - (Required) The operating system, e.g. `debian-13`.
+  * `patch` - (Required) The release of Kubernetes in the template, e.g. `1.37.5`.
+  * `template_id` - (Required) The ID of the template, built as `ovirt-k8s-service` describes it.
+* `status` - (Optional) `available` or `deprecated`: no new clusters, those there are keep working. Default is `available`.
+
+Another template is for new node groups, the nodes there are stay as they are. A version, or an image, cannot be removed while a cluster
+uses it.
+
+## Attributes Reference
+
+* `id` - The version
+
+## Import
+
+```
+$ terraform import ovirt_kubernetes_version.v1_37 1.37
+```

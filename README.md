@@ -63,6 +63,10 @@ gateway chassis for floating IPs (`ovn-gateway-chassis` in the configuration of 
 
 The tests of `ovirt-autoscaling` need `OVIRT_TEST_AUTOSCALING=1`, the service next to the engine, and a guest agent in the template.
 
+The tests of `ovirt-k8s-service` need the service with a version that is available, `OVIRT_TEST_KUBERNETES_SUBNET_ID`, a subnet of the
+network of `OVIRT_TEST_VNIC_PROFILE_ID` that is connected to a router, and `OVIRT_TEST_KUBERNETES_EXTERNAL_NETWORK_ID`, the ID in the
+engine of the external network of the router.
+
 Three tests are skipped unless there is something for them to add to the engine: `OVIRT_TEST_NFS` (`<address>:/<path>` of an
 empty export), `OVIRT_TEST_HOST_ADDRESS` with `OVIRT_TEST_HOST_PASSWORD`, `OVIRT_TEST_USER` (`<name>@<authz>` of a directory user
 that is not in the engine).

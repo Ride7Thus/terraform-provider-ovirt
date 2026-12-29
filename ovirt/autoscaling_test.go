@@ -9,10 +9,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
-	"github.com/ovirt/terraform-provider-ovirt/internal/autoscaling"
+	"github.com/ovirt/terraform-provider-ovirt/internal/service"
 )
 
-func testAccAutoscalingClient(t *testing.T) *autoscaling.Client {
+func testAccAutoscalingClient(t *testing.T) *service.Client {
 	t.Helper()
 	testAccConnection(t)
 	return testAccProviderContext.autoscaling
@@ -34,7 +34,7 @@ func testAccCheckAutoscalingDestroy(t *testing.T) resource.TestCheckFunc {
 			if !ok {
 				continue
 			}
-			if _, err := client.Get(t.Context(), collection, rs.Primary.ID); !errors.Is(err, autoscaling.ErrNotFound) {
+			if _, err := client.Get(t.Context(), collection, rs.Primary.ID); !errors.Is(err, service.ErrNotFound) {
 				return fmt.Errorf("%s %s is still there: %v", rs.Type, rs.Primary.ID, err)
 			}
 		}

@@ -97,7 +97,7 @@ ovirt-provider-ovn behind it is temporary and is to be replaced by an own API, w
 
 ## Autoscaling
 
-Groups of VMs of `ovirt-autoscaling`. The resources use its own API, `internal/autoscaling` is the client.
+Groups of VMs of `ovirt-autoscaling`. The resources use its own API, `internal/service` is the client.
 
 | ID | Status | Function |
 |---|---|---|
@@ -106,3 +106,15 @@ Groups of VMs of `ovirt-autoscaling`. The resources use its own API, `internal/a
 | ASG-3 | done, engine | `ovirt_autoscaling_load_balancer_attachment`, networks and security groups of a group |
 | ASG-4 | done, engine | Instance refresh after a change of the launch template or of the networks |
 | ASG-5 | done, engine | Data sources of groups, instances, launch templates and notification targets |
+
+## Kubernetes
+
+Clusters of `ovirt-k8s-service`, with `internal/service` as the client. *mock* is the mock backend of its UI, which checks every request
+against the API: there is no engine with the service to test on yet.
+
+| ID | Status | Function |
+|---|---|---|
+| K8S-1 | done, mock | `ovirt_kubernetes_cluster`, `ovirt_kubernetes_node_group`, `ovirt_kubernetes_version` |
+| K8S-2 | done, mock | Data sources of clusters, nodes and versions |
+| K8S-3 | done, mock | Ephemeral resource `ovirt_kubernetes_kubeconfig` |
+| K8S-4 | open | Tests on an engine. A change of the size of the nodes has to wait for their replacement: the service leaves a group `ACTIVE` until its controller sees the change |

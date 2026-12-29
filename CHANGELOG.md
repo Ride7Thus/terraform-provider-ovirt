@@ -1,3 +1,11 @@
+## Unreleased
+
+- Kubernetes clusters of `ovirt-k8s-service`, see [docs](docs/index.md#kubernetes):
+  - New resources `ovirt_kubernetes_cluster`, `ovirt_kubernetes_node_group` and `ovirt_kubernetes_version`
+  - New data sources `ovirt_kubernetes_clusters`, `ovirt_kubernetes_nodes` and `ovirt_kubernetes_versions`
+  - New ephemeral resource `ovirt_kubernetes_kubeconfig`, for Terraform 1.10 or OpenTofu 1.11 and later
+  - Provider option `kubernetes_url`, needed only if the service is not at the engine
+
 ## v5.2.0 (2026-12-28)
 
 - Provider option `legacy_network`, `true` by default: nothing changes. `false` adds the functions of ovirt-provider-ovn,

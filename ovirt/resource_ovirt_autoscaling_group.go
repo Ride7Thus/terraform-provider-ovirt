@@ -13,7 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 
-	"github.com/ovirt/terraform-provider-ovirt/internal/autoscaling"
+	"github.com/ovirt/terraform-provider-ovirt/internal/service"
 )
 
 func autoscalingGroupFields() map[string]*schema.Schema {
@@ -186,6 +186,11 @@ func (c *providerContext) planAutoscalingGroup(_ context.Context, d *schema.Reso
 			}
 		}
 	}
+	return planSizes(d, "desired_capacity")
+}
+
+// planSizes checks the sizes of a group.
+func planSizes(d *schema.ResourceDiff, desiredKey string) error {
 	if !d.NewValueKnown("min_size") || !d.NewValueKnown("max_size") {
 		return nil
 	}
@@ -194,9 +199,9 @@ func (c *providerContext) planAutoscalingGroup(_ context.Context, d *schema.Reso
 		return fmt.Errorf("min_size (%d) must not be greater than max_size (%d)", minSize, maxSize)
 	}
 	// the service would change it at once, and every plan would change it back
-	if config := d.GetRawConfig(); !config.IsNull() && d.NewValueKnown("desired_capacity") && !config.GetAttr("desired_capacity").IsNull() {
-		if desired := d.Get("desired_capacity").(int); desired < minSize || desired > maxSize {
-			return fmt.Errorf("desired_capacity (%d) must be between min_size (%d) and max_size (%d)", desired, minSize, maxSize)
+	if config := d.GetRawConfig(); !config.IsNull() && d.NewValueKnown(desiredKey) && !config.GetAttr(desiredKey).IsNull() {
+		if desired := d.Get(desiredKey).(int); desired < minSize || desired > maxSize {
+			return fmt.Errorf("%s (%d) must be between min_size (%d) and max_size (%d)", desiredKey, desired, minSize, maxSize)
 		}
 	}
 	return nil
@@ -204,7 +209,7 @@ func (c *providerContext) planAutoscalingGroup(_ context.Context, d *schema.Reso
 
 func (c *providerContext) resourceOvirtAutoscalingGroupCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	request := configuredFields(d, autoscalingGroupFields())
-	request["desired_capacity"] = capacityInRange(d)
+	request["desired_capacity"] = sizeInRange(d, "desired_capacity")
 	group, err := c.autoscaling.Create(ctx, request, "groups")
 	if err != nil {
 		return err
@@ -220,7 +225,7 @@ func (c *providerContext) resourceOvirtAutoscalingGroupCreate(ctx context.Contex
 
 func (c *providerContext) resourceOvirtAutoscalingGroupRead(ctx context.Context, d *schema.ResourceData, _ interface{}) error {
 	group, err := c.autoscaling.Get(ctx, "groups", d.Id())
-	if errors.Is(err, autoscaling.ErrNotFound) || err == nil && group["marked_for_deletion"] == true {
+	if errors.Is(err, service.ErrNotFound) || err == nil && group["marked_for_deletion"] == true {
 		d.SetId("")
 		return nil
 	}
@@ -246,7 +251,7 @@ func (c *providerContext) resourceOvirtAutoscalingGroupUpdate(ctx context.Contex
 		delete(changes, "launch_template_id")
 		delete(changes, "launch_template_version")
 	}
-	if desired := capacityInRange(d); desired != d.Get("desired_capacity").(int) {
+	if desired := sizeInRange(d, "desired_capacity"); desired != d.Get("desired_capacity").(int) {
 		changes["desired_capacity"] = desired
 	}
 	if len(changes) > 0 {
@@ -256,8 +261,8 @@ func (c *providerContext) resourceOvirtAutoscalingGroupUpdate(ctx context.Contex
 	}
 	refreshID := ""
 	if refresh {
-		started, err := c.autoscaling.Create(ctx, autoscaling.Fields{
-			"desired_configuration": autoscaling.Fields{
+		started, err := c.autoscaling.Create(ctx, service.Fields{
+			"desired_configuration": service.Fields{
 				"launch_template_id":      d.Get("launch_template_id"),
 				"launch_template_version": d.Get("launch_template_version"),
 			},
@@ -283,13 +288,13 @@ func (c *providerContext) resourceOvirtAutoscalingGroupUpdate(ctx context.Contex
 	return c.resourceOvirtAutoscalingGroupRead(ctx, d, meta)
 }
 
-// capacityInRange returns desired_capacity, or the nearest size that is allowed if it is
-// not configured.
-func capacityInRange(d *schema.ResourceData) int {
-	return min(max(d.Get("desired_capacity").(int), d.Get("min_size").(int)), d.Get("max_size").(int))
+// sizeInRange returns the desired size, or the nearest one that is allowed if it is not
+// configured.
+func sizeInRange(d *schema.ResourceData, desired string) int {
+	return min(max(d.Get(desired).(int), d.Get("min_size").(int)), d.Get("max_size").(int))
 }
 
-func expandRefreshPreferences(d *schema.ResourceData) autoscaling.Fields {
+func expandRefreshPreferences(d *schema.ResourceData) service.Fields {
 	values, _ := d.Get("instance_refresh").([]interface{})[0].(map[string]interface{})
 	preferences := objectToAPI(refreshPreferences(), values)
 	// 0 is a value of these two, only the configuration tells it from none
@@ -308,7 +313,7 @@ func expandRefreshPreferences(d *schema.ResourceData) autoscaling.Fields {
 
 func (c *providerContext) resourceOvirtAutoscalingGroupDelete(ctx context.Context, d *schema.ResourceData, _ interface{}) error {
 	err := c.autoscaling.Delete(ctx, "groups", d.Id())
-	if errors.Is(err, autoscaling.ErrNotFound) {
+	if errors.Is(err, service.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
@@ -317,7 +322,7 @@ func (c *providerContext) resourceOvirtAutoscalingGroupDelete(ctx context.Contex
 	// the service removes the VMs first
 	return c.waitUntilGone(ctx, fmt.Sprintf("autoscaling group %s", d.Id()), d.Timeout(schema.TimeoutDelete), func() (bool, error) {
 		_, err := c.autoscaling.Get(ctx, "groups", d.Id())
-		if errors.Is(err, autoscaling.ErrNotFound) {
+		if errors.Is(err, service.ErrNotFound) {
 			return true, nil
 		}
 		return false, err
@@ -373,7 +378,7 @@ func (c *providerContext) waitForInstances(ctx context.Context, groupID string, 
 	return nil
 }
 
-func instancesInService(instances []autoscaling.Object) int {
+func instancesInService(instances []service.Object) int {
 	count := 0
 	for _, instance := range instances {
 		if instance["lifecycle_state"] == "InService" && instance["health_status"] == "Healthy" {

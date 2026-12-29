@@ -1,0 +1,389 @@
+package ovirt
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-go/tfprotov5"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
+	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
+
+	"github.com/ovirt/terraform-provider-ovirt/internal/sdn"
+)
+
+const fakeCluster = `{"id":"c","name":"prod","status":"%s","status_reason":%s,"kubernetes_version":"1.37","os":"debian-13","platform_version":"1.37.5",
+	"endpoint":"https://203.0.113.10:6443","certificate_authority_data":"Y2E=","control_plane":{"replicas":1,"cpu":2,"memory_gb":4,"disk_size_gb":40},
+	"network":{"vnic_profile_id":"p","subnet_id":"s","vip_subnet_id":null,"external_network_id":"ovn-e","pod_cidr":"10.244.0.0/16","service_cidr":"10.96.0.0/12"},
+	"ovirt_cluster_id":null,"ssh_authorized_keys":%s,"deletion_protection":%t,"tags":%s,"health":{"issues":[]},
+	"progress":[{"step":"Certificates","state":"Done","message":null},{"step":"LoadBalancer","state":"Failed","message":"no address is free"}],
+	"resources":{"autoscaling_group_id":"g","load_balancer_id":"lb","floating_ip_id":null}}`
+
+func fakeClusterConfig() map[string]interface{} {
+	return map[string]interface{}{
+		"name": "prod", "kubernetes_version": "1.37",
+		"network": []interface{}{map[string]interface{}{"vnic_profile_id": "p", "subnet_id": "s", "external_network_id": "e"}},
+	}
+}
+
+// fakeOVN has the external network of the cluster, unless it is gone.
+type fakeOVN struct {
+	sdn.Backend
+	gone bool
+}
+
+func (f *fakeOVN) Network(_ context.Context, id string) (*sdn.Network, error) {
+	if f.gone || id != "ovn-e" {
+		return nil, sdn.ErrNotFound
+	}
+	return &sdn.Network{ID: "ovn-e", Name: "external"}, nil
+}
+
+func (f *fakeOVN) NetworksByName(_ context.Context, name string) ([]sdn.Network, error) {
+	return []sdn.Network{{ID: "ovn-e", Name: name}}, nil
+}
+
+// useFakeOVN gives the provider an engine that knows the network as "e".
+func useFakeOVN(t *testing.T, c *providerContext) (*fakeOVN, *ovirtsdk4.Connection) {
+	t.Helper()
+	const network = `<network id="e"><name>external</name><external_provider id="p"/></network>`
+	conn := fakeEngine(t, func(path string) string {
+		switch {
+		case strings.HasSuffix(path, "/networks/e"):
+			return network
+		case strings.HasSuffix(path, "/networks"):
+			return "<networks>" + network + "</networks>"
+		case strings.HasSuffix(path, "/openstacknetworkproviders"):
+			return `<openstack_network_providers><openstack_network_provider id="p"><name>ovn</name></openstack_network_provider></openstack_network_providers>`
+		}
+		return ""
+	})
+	ovn := &fakeOVN{}
+	c.networks.backends = map[string]sdn.Backend{"p": ovn}
+	return ovn, conn
+}
+
+func TestKubernetesCluster(t *testing.T) {
+	before := fmt.Sprintf(fakeCluster, "ACTIVE", "null", `["ssh-ed25519 A"]`, true, `{"a":"b"}`)
+	after := fmt.Sprintf(fakeCluster, "ACTIVE", "null", `[]`, false, `{}`)
+	c, requests := fakeService(t, map[string][]string{
+		"POST clusters":    {fmt.Sprintf(fakeCluster, "CREATING", "null", `["ssh-ed25519 A"]`, true, `{"a":"b"}`)},
+		"GET clusters/c":   {before, before, before, after},
+		"PATCH clusters/c": {after},
+	})
+	ovn, conn := useFakeOVN(t, c)
+	r := resourceOvirtKubernetesCluster(c)
+	config := fakeClusterConfig()
+	config["control_plane"] = []interface{}{map[string]interface{}{"cpu": 2}}
+	config["ssh_authorized_keys"], config["deletion_protection"], config["tags"] = []interface{}{"ssh-ed25519 A"}, true, map[string]interface{}{"a": "b"}
+	state := applyResourceWith(t, r, conn, nil, config)
+	for key, want := range map[string]string{"network.0.external_network_id": "e", "network_provider_id": "p", "os": "debian-13", "endpoint": "https://203.0.113.10:6443", "load_balancer_id": "lb", "floating_ip_id": "",
+		"network.0.pod_cidr": "10.244.0.0/16"} {
+		if got := state.Attributes[key]; got != want {
+			t.Errorf("%s is %q, want %q", key, got, want)
+		}
+	}
+	// it must not be replaced if its external network is gone
+	ovn.gone = true
+	refreshed, diags := r.RefreshWithoutUpgrade(t.Context(), state.DeepCopy(), conn)
+	if diags.HasError() || refreshed.Attributes["network.0.external_network_id"] != "e" {
+		t.Errorf("got %v, %v", refreshed, diags)
+	}
+	ovn.gone = false
+	// it is not replaced because the block with the defaults is gone either
+	applyResourceWith(t, r, conn, state, fakeClusterConfig())
+	checkRequests(t, requests(),
+		`POST clusters {"name":"prod","kubernetes_version":"1.37","control_plane":{"replicas":1,"cpu":2,"memory_gb":4,"disk_size_gb":40},
+			"network":{"vnic_profile_id":"p","subnet_id":"s","external_network_id":"ovn-e","pod_cidr":"10.244.0.0/16","service_cidr":"10.96.0.0/12"},
+			"ssh_authorized_keys":["ssh-ed25519 A"],"deletion_protection":true,"tags":{"a":"b"}}`,
+		`PATCH clusters/c {"ssh_authorized_keys":[],"deletion_protection":false,"tags":{}}`)
+}
+
+func TestKubernetesClusterLegacy(t *testing.T) {
+	c := &providerContext{}
+	c.networks.legacy = true
+	_, err := resourceOvirtKubernetesCluster(c).Diff(t.Context(), nil, terraform.NewResourceConfigRaw(fakeClusterConfig()), nil)
+	if err == nil || !strings.Contains(err.Error(), "legacy_network") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestKubernetesClusterFails(t *testing.T) {
+	failed := fmt.Sprintf(fakeCluster, "FAILED", `"The load balancer cannot be made"`, `[]`, true, `{}`)
+	c, _ := fakeService(t, map[string][]string{"POST clusters": {failed}, "GET clusters/c": {failed}})
+	_, conn := useFakeOVN(t, c)
+	r := resourceOvirtKubernetesCluster(c)
+	diff, err := r.Diff(t.Context(), nil, terraform.NewResourceConfigRaw(fakeClusterConfig()), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, diags := r.Apply(t.Context(), nil, diff, conn)
+	if !diags.HasError() || !strings.Contains(diags[0].Summary, "it is FAILED: The load balancer cannot be made, step LoadBalancer: no address is free") {
+		t.Errorf("got %v", diags)
+	}
+	if state == nil || state.ID != "c" {
+		t.Errorf("the state does not know the cluster: %v", state)
+	}
+}
+
+func destroy(t *testing.T, r *schema.Resource, attributes map[string]string) error {
+	t.Helper()
+	_, diags := r.Apply(t.Context(), &terraform.InstanceState{ID: attributes["id"], Attributes: attributes}, &terraform.InstanceDiff{Destroy: true}, nil)
+	if diags.HasError() {
+		return fmt.Errorf("%s", diags[0].Summary)
+	}
+	return nil
+}
+
+func TestKubernetesClusterDelete(t *testing.T) {
+	c, requests := fakeService(t, map[string][]string{"DELETE clusters/c?delete_volumes=true": {`{}`}, "DELETE clusters/c": {`{}`}})
+	r := resourceOvirtKubernetesCluster(c)
+	for _, volumes := range []string{"true", "false"} {
+		if err := destroy(t, r, map[string]string{"id": "c", "delete_volumes": volumes}); err != nil {
+			t.Error(err)
+		}
+	}
+	checkRequests(t, requests(), "DELETE clusters/c?delete_volumes=true", "DELETE clusters/c")
+}
+
+// The protection ends only for a cluster that never worked.
+func TestKubernetesClusterDeleteProtected(t *testing.T) {
+	const conflict = `409 {"detail":"The deletion protection of the cluster is on"}`
+	for status, want := range map[string][]string{
+		"ACTIVE": {"DELETE clusters/c"},
+		"FAILED": {"DELETE clusters/c", `PATCH clusters/c {"deletion_protection":false}`, "DELETE clusters/c"},
+	} {
+		c, requests := fakeService(t, map[string][]string{
+			"DELETE clusters/c": {conflict, `{}`},
+			"GET clusters/c":    {fmt.Sprintf(fakeCluster, status, "null", `[]`, true, `{}`), `404 {"detail":"Cluster not found"}`},
+			"PATCH clusters/c":  {`{}`},
+		})
+		err := destroy(t, resourceOvirtKubernetesCluster(c), map[string]string{"id": "c"})
+		if (err != nil) != (status == "ACTIVE") || err != nil && !strings.Contains(err.Error(), "deletion protection") {
+			t.Errorf("%s: got %v", status, err)
+		}
+		checkRequests(t, requests(), want...)
+	}
+}
+
+const fakeNodeGroup = `{"id":"n","cluster_id":"c","name":"web","status":"%s","status_reason":%s,"scaling":{"min_size":%d,"desired_size":%d,"max_size":5},
+	"nodes_ready":%d,"cpu":%d,"memory_gb":8,"disk_size_gb":60,"labels":%s,"taints":%s,"ovirt_cluster_id":null,"vnic_profile_id":null,"autoscaling_group_id":"g"}`
+
+func TestKubernetesNodeGroup(t *testing.T) {
+	const taints = `[{"key":"dedicated","value":"db","effect":"NoSchedule"},{"key":"spare","value":"","effect":"NoExecute"}]`
+	before := fmt.Sprintf(fakeNodeGroup, "ACTIVE", "null", 1, 1, 1, 2, `{"pool":"web"}`, taints)
+	// something else has changed the number of nodes
+	scaled := fmt.Sprintf(fakeNodeGroup, "ACTIVE", "null", 1, 4, 4, 2, `{"pool":"web"}`, taints)
+	after := fmt.Sprintf(fakeNodeGroup, "ACTIVE", "null", 2, 4, 4, 4, `{}`, `[]`)
+	c, requests := fakeService(t, map[string][]string{
+		"POST clusters/c/node-groups":     {before},
+		"GET node-groups/n":               {before, before, scaled, after},
+		"PATCH node-groups/n":             {after},
+		"DELETE node-groups/n?force=true": {`{}`},
+	})
+	r := resourceOvirtKubernetesNodeGroup(c)
+	config := map[string]interface{}{
+		"kubernetes_cluster_id": "c", "name": "web", "min_size": 1, "max_size": 5, "cpu": 2, "memory_gb": 8, "disk_size_gb": 60,
+		"labels": map[string]interface{}{"pool": "web"},
+		"taints": []interface{}{
+			map[string]interface{}{"key": "spare", "effect": "NoExecute"},
+			map[string]interface{}{"key": "dedicated", "value": "db", "effect": "NoSchedule"},
+		},
+	}
+	state := applyResource(t, r, nil, config)
+	state, diags := r.RefreshWithoutUpgrade(t.Context(), state, nil)
+	if diags.HasError() || state.Attributes["desired_size"] != "4" {
+		t.Fatalf("got %v, %v", state, diags)
+	}
+	delete(config, "labels")
+	delete(config, "taints")
+	config["min_size"], config["cpu"], config["force_delete"] = 2, 4, true
+	state = applyResource(t, r, state, config)
+	if state.Attributes["desired_size"] != "4" {
+		t.Errorf("desired_size is %s", state.Attributes["desired_size"])
+	}
+	got := requests()
+	if len(got) != 2 || !strings.Contains(got[0], `"scaling":{"desired_size":1,"max_size":5,"min_size":1}`) {
+		t.Fatalf("got %s", strings.Join(got, "\n"))
+	}
+	checkRequests(t, got[1:], `PATCH node-groups/n {"scaling":{"min_size":2},"cpu":4,"labels":{},"taints":[]}`)
+}
+
+func TestKubernetesNodeGroupDelete(t *testing.T) {
+	c, requests := fakeService(t, map[string][]string{"DELETE node-groups/n?force=true": {`{}`}, "DELETE node-groups/n": {`{}`}})
+	r := resourceOvirtKubernetesNodeGroup(c)
+	for _, force := range []string{"true", "false"} {
+		if err := destroy(t, r, map[string]string{"id": "n", "force_delete": force}); err != nil {
+			t.Error(err)
+		}
+	}
+	checkRequests(t, requests(), "DELETE node-groups/n?force=true", "DELETE node-groups/n")
+}
+
+func TestKubernetesNodeGroupPlan(t *testing.T) {
+	for name, tc := range map[string]struct {
+		key   string
+		value interface{}
+		want  string
+	}{
+		"good":  {"min_size", 1, ""},
+		"sizes": {"min_size", 9, "must not be greater than max_size"},
+	} {
+		config := map[string]interface{}{"kubernetes_cluster_id": "c", "name": "web", "min_size": 1, "max_size": 5, "cpu": 2, "memory_gb": 8, "disk_size_gb": 60}
+		config[tc.key] = tc.value
+		_, err := resourceOvirtKubernetesNodeGroup(&providerContext{}).Diff(t.Context(), nil, terraform.NewResourceConfigRaw(config), nil)
+		if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+func TestKubernetesNodeGroupFails(t *testing.T) {
+	c, _ := fakeService(t, map[string][]string{"GET node-groups/n": {fmt.Sprintf(fakeNodeGroup, "FAILED", `"no such cluster"`, 1, 1, 0, 2, `{}`, `[]`)}})
+	if err := c.waitForNodeGroup(t.Context(), "n", 1e9); err == nil || !strings.Contains(err.Error(), "it is FAILED: no such cluster") {
+		t.Errorf("got %v", err)
+	}
+	// ACTIVE is still about the size of before
+	c, _ = fakeService(t, map[string][]string{"GET node-groups/n": {fmt.Sprintf(fakeNodeGroup, "ACTIVE", "null", 1, 3, 1, 2, `{}`, `[]`)}})
+	if err := c.waitForNodeGroup(t.Context(), "n", 1e9); err == nil || !strings.Contains(err.Error(), "SCALING") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestKubernetesVersion(t *testing.T) {
+	const version = `{"version":"1.37","status":"%s","default_os":"%s","patch":"1.37.4","template_id":"x","images":[%s]}`
+	image := func(os, patch, template string) string {
+		return fmt.Sprintf(`{"os":%q,"patch":%q,"template_id":%q}`, os, patch, template)
+	}
+	before := fmt.Sprintf(version, "available", "rocky-9", image("debian-13", "1.37.4", "d")+","+image("rocky-9", "1.37.4", "r"))
+	after := fmt.Sprintf(version, "deprecated", "ubuntu-24.04", image("debian-13", "1.37.5", "d5")+","+image("ubuntu-24.04", "1.37.5", "u"))
+	c, requests := fakeService(t, map[string][]string{
+		"POST kubernetes-versions":                         {before},
+		"GET kubernetes-versions/1.37":                     {before, after},
+		"PATCH kubernetes-versions/1.37":                   {after},
+		"PUT kubernetes-versions/1.37/images/debian-13":    {before},
+		"PUT kubernetes-versions/1.37/images/ubuntu-24.04": {after},
+		"DELETE kubernetes-versions/1.37/images/rocky-9":   {""},
+	})
+	r := resourceOvirtKubernetesVersion(c)
+	images := func(all ...[3]string) []interface{} {
+		var list []interface{}
+		for _, i := range all {
+			list = append(list, map[string]interface{}{"os": i[0], "patch": i[1], "template_id": i[2]})
+		}
+		return list
+	}
+	state := applyResource(t, r, nil, map[string]interface{}{"version": "1.37", "default_os": "rocky-9",
+		"images": images([3]string{"debian-13", "1.37.4", "d"}, [3]string{"rocky-9", "1.37.4", "r"})})
+	applyResource(t, r, state, map[string]interface{}{"version": "1.37", "default_os": "ubuntu-24.04", "status": "deprecated",
+		"images": images([3]string{"debian-13", "1.37.5", "d5"}, [3]string{"ubuntu-24.04", "1.37.5", "u"})})
+	checkRequests(t, requests(),
+		`POST kubernetes-versions {"version":"1.37","os":"rocky-9","patch":"1.37.4","template_id":"r","status":"available"}`,
+		`PUT kubernetes-versions/1.37/images/debian-13 {"patch":"1.37.4","template_id":"d"}`,
+		`PUT kubernetes-versions/1.37/images/debian-13 {"patch":"1.37.5","template_id":"d5"}`,
+		`PUT kubernetes-versions/1.37/images/ubuntu-24.04 {"patch":"1.37.5","template_id":"u"}`,
+		`PATCH kubernetes-versions/1.37 {"default_os":"ubuntu-24.04","status":"deprecated"}`,
+		`DELETE kubernetes-versions/1.37/images/rocky-9`)
+}
+
+func openKubeconfig(t *testing.T, server tfprotov5.ProviderServer, id string, ttl interface{}) (map[string]tftypes.Value, []*tfprotov5.Diagnostic) {
+	t.Helper()
+	objectType := kubeconfigSchema().ValueType()
+	values := map[string]tftypes.Value{}
+	for _, attribute := range kubeconfigSchema().Block.Attributes {
+		values[attribute.Name] = tftypes.NewValue(attribute.Type, nil)
+	}
+	values["kubernetes_cluster_id"] = tftypes.NewValue(tftypes.String, id)
+	values["ttl_hours"] = tftypes.NewValue(tftypes.Number, ttl)
+	config, err := tfprotov5.NewDynamicValue(objectType, tftypes.NewValue(objectType, values))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked, err := server.ValidateEphemeralResourceConfig(t.Context(), &tfprotov5.ValidateEphemeralResourceConfigRequest{TypeName: kubeconfigType, Config: &config})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(checked.Diagnostics) > 0 {
+		return nil, checked.Diagnostics
+	}
+	opened, err := server.OpenEphemeralResource(t.Context(), &tfprotov5.OpenEphemeralResourceRequest{TypeName: kubeconfigType, Config: &config})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(opened.Diagnostics) > 0 {
+		return nil, opened.Diagnostics
+	}
+	result, err := opened.Result.Unmarshal(objectType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values = map[string]tftypes.Value{}
+	if err := result.As(&values); err != nil {
+		t.Fatal(err)
+	}
+	return values, nil
+}
+
+func TestKubernetesKubeconfig(t *testing.T) {
+	encoded := func(text string) string { return base64.StdEncoding.EncodeToString([]byte(text)) }
+	file := fmt.Sprintf(`apiVersion: v1
+clusters: [{name: prod, cluster: {server: "https://203.0.113.10:6443", certificate-authority-data: %s}}]
+users: [{name: admin, user: {client-certificate-data: %s, client-key-data: %s}}]
+`, encoded("the CA"), encoded("the certificate"), encoded("the key"))
+	c, requests := fakeService(t, map[string][]string{
+		"POST clusters/c/kubeconfig":      {fmt.Sprintf(`{"kubeconfig":%q,"expires_at":"2027-01-01T00:00:00Z"}`, file)},
+		"POST clusters/broken/kubeconfig": {`{"kubeconfig":"users: [{user: {client-key-data: hidden!}}]\nclusters: [{}]","expires_at":"2027-01-01T00:00:00Z"}`},
+	})
+	server := c.server(c.Provider())
+	got, diagnostics := openKubeconfig(t, server, "c", 2)
+	if len(diagnostics) > 0 {
+		t.Fatal(diagnostics[0].Summary)
+	}
+	for key, want := range map[string]string{"kubeconfig": file, "expires_at": "2027-01-01T00:00:00Z", "host": "https://203.0.113.10:6443",
+		"cluster_ca_certificate": "the CA", "client_certificate": "the certificate", "client_key": "the key", "kubernetes_cluster_id": "c"} {
+		var value string
+		if err := got[key].As(&value); err != nil || value != want {
+			t.Errorf("%s is %q, %v", key, value, err)
+		}
+	}
+	if _, diagnostics = openKubeconfig(t, server, "c", nil); len(diagnostics) > 0 {
+		t.Error(diagnostics[0].Summary)
+	}
+	checkRequests(t, requests(), `POST clusters/c/kubeconfig {"ttl_hours":2}`, `POST clusters/c/kubeconfig {"ttl_hours":24}`)
+	for id, tc := range map[string]struct {
+		ttl  interface{}
+		want string
+	}{
+		"":       {1, "kubernetes_cluster_id: must not be empty"},
+		"c":      {200, "ttl_hours: must be a whole number from 1 to 168"},
+		"gone":   {1, "Object not found"},
+		"broken": {1, "client_key in the kubeconfig is not base64"},
+	} {
+		_, diagnostics := openKubeconfig(t, server, id, tc.ttl)
+		if len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Summary, tc.want) || strings.Contains(diagnostics[0].Summary, "hidden") {
+			t.Errorf("%q: got %v", id, diagnostics)
+		}
+	}
+}
+
+func TestServerHasEverything(t *testing.T) {
+	server := Server()
+	metadata, err := server.GetMetadata(t.Context(), &tfprotov5.GetMetadataRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := server.GetProviderSchema(t.Context(), &tfprotov5.GetProviderSchemaRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metadata.EphemeralResources) != 1 || all.EphemeralResourceSchemas[kubeconfigType] == nil {
+		t.Error("the ephemeral resource is missing")
+	}
+	if len(metadata.Resources) != len(all.ResourceSchemas) || len(all.ResourceSchemas) == 0 || len(all.DataSourceSchemas) == 0 {
+		t.Errorf("%d and %d resources", len(metadata.Resources), len(all.ResourceSchemas))
+	}
+}

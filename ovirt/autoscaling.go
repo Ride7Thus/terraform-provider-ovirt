@@ -8,11 +8,11 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
-	"github.com/ovirt/terraform-provider-ovirt/internal/autoscaling"
+	"github.com/ovirt/terraform-provider-ovirt/internal/service"
 )
 
-// The resources of ovirt-autoscaling have the fields of its API. So their schemas also
-// describe the requests: toAPI and fromAPI convert the values.
+// The resources of ovirt-autoscaling and ovirt-k8s-service have the fields of their APIs. So
+// their schemas also describe the requests: toAPI and fromAPI convert the values.
 
 // autoscalingNames are the fields that are called differently here.
 var autoscalingNames = map[string]string{
@@ -26,6 +26,16 @@ func apiName(key string) string {
 		return name
 	}
 	return key
+}
+
+// apiValue returns the value of a field in an answer. An object may have the name that is
+// used here as well.
+func apiValue(object service.Object, key string) (interface{}, bool) {
+	value, ok := object[key]
+	if !ok {
+		value, ok = object[apiName(key)]
+	}
+	return value, ok
 }
 
 // isBlock tells that the field is an object in the API and not a list of them.
@@ -76,8 +86,8 @@ func toAPI(s *schema.Schema, value interface{}) interface{} {
 }
 
 // objectToAPI leaves out what is not configured: the service has defaults for it.
-func objectToAPI(fields map[string]*schema.Schema, values map[string]interface{}) autoscaling.Fields {
-	result := autoscaling.Fields{}
+func objectToAPI(fields map[string]*schema.Schema, values map[string]interface{}) service.Fields {
+	result := service.Fields{}
 	for key, field := range fields {
 		if value, ok := values[key]; ok {
 			if value = toAPI(field, value); value != nil {
@@ -89,7 +99,7 @@ func objectToAPI(fields map[string]*schema.Schema, values map[string]interface{}
 }
 
 // configuredFields are the fields for a new object.
-func configuredFields(d *schema.ResourceData, fields map[string]*schema.Schema) autoscaling.Fields {
+func configuredFields(d *schema.ResourceData, fields map[string]*schema.Schema) service.Fields {
 	values := map[string]interface{}{}
 	for key := range fields {
 		values[key] = d.Get(key)
@@ -107,8 +117,8 @@ func hasChange(d interface {
 }
 
 // changedFields are the fields for an update. The service ignores null for lists and maps.
-func changedFields(d *schema.ResourceData, fields map[string]*schema.Schema) autoscaling.Fields {
-	result := autoscaling.Fields{}
+func changedFields(d *schema.ResourceData, fields map[string]*schema.Schema) service.Fields {
+	result := service.Fields{}
 	for key, field := range fields {
 		if !hasChange(d, key, field) {
 			continue
@@ -162,7 +172,8 @@ func fromAPI(s *schema.Schema, value interface{}) interface{} {
 		object, _ := item.(map[string]interface{})
 		values := map[string]interface{}{}
 		for key, field := range elem.Schema {
-			values[key] = fromAPI(field, object[apiName(key)])
+			member, _ := apiValue(object, key)
+			values[key] = fromAPI(field, member)
 		}
 		objects = append(objects, values)
 	}
@@ -171,9 +182,9 @@ func fromAPI(s *schema.Schema, value interface{}) interface{} {
 
 // setFields writes the fields of an object to the state, except those the service does
 // not return, like a secret.
-func setFields(d *schema.ResourceData, fields map[string]*schema.Schema, object autoscaling.Object) error {
+func setFields(d *schema.ResourceData, fields map[string]*schema.Schema, object service.Object) error {
 	for key, field := range fields {
-		value, ok := object[apiName(key)]
+		value, ok := apiValue(object, key)
 		if !ok {
 			continue
 		}
@@ -213,7 +224,7 @@ func (o autoscalingObject) resource(c *providerContext) *schema.Resource {
 	}
 	read := func(ctx context.Context, d *schema.ResourceData, _ interface{}) error {
 		object, err := c.autoscaling.Get(ctx, o.collection, d.Id())
-		if errors.Is(err, autoscaling.ErrNotFound) {
+		if errors.Is(err, service.ErrNotFound) {
 			d.SetId("")
 			return nil
 		}
@@ -247,7 +258,7 @@ func (o autoscalingObject) resource(c *providerContext) *schema.Resource {
 		}),
 		DeleteWithoutTimeout: withContext(func(ctx context.Context, d *schema.ResourceData, _ interface{}) error {
 			err := c.autoscaling.Delete(ctx, o.collection, d.Id())
-			if errors.Is(err, autoscaling.ErrNotFound) {
+			if errors.Is(err, service.ErrNotFound) {
 				return nil
 			}
 			return err

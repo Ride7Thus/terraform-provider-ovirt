@@ -1,4 +1,4 @@
-package autoscaling
+package service
 
 import (
 	"encoding/json"
@@ -6,12 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
 
 func TestClient(t *testing.T) {
-	logins := 0
+	logins, query := 0, ""
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v2/tokens" {
 			var user struct{ Username, Password string }
@@ -28,15 +29,19 @@ func TestClient(t *testing.T) {
 			fmt.Fprint(w, `{"detail":"An SSO token of the engine is required"}`)
 			return
 		}
+		query = r.URL.RawQuery
 		fmt.Fprintf(w, `{"id":%q}`, r.Method+" "+r.URL.EscapedPath())
 	}))
 	defer server.Close()
-	client := New(Config{URL: server.URL + "/api/", Username: "u@internal", Password: "p"})
+	client := New(Config{URL: server.URL + "/api/", Version: "v2", Username: "u@internal", Password: "p"})
 	for range 2 {
 		object, err := client.Get(t.Context(), "groups", "a/b")
 		if err != nil || object["id"] != "GET /api/v2/groups/a%2Fb" {
 			t.Errorf("got %v, %v", object, err)
 		}
+	}
+	if err := client.DeleteWith(t.Context(), url.Values{"force": {"true"}}, "groups", "a"); err != nil || query != "force=true" {
+		t.Errorf("deleted with %q, %v", query, err)
 	}
 	if logins != 2 {
 		t.Errorf("%d logins, want 2", logins)
@@ -55,6 +60,7 @@ func TestClientErrors(t *testing.T) {
 	}{
 		"object":       {404, `{"detail":"Group not found"}`, true, "Group not found (404)"},
 		"unknown path": {404, `{"detail":"Not Found"}`, false, "Not Found (404)"},
+		"path of oVKS": {404, `{"detail":"Not found"}`, false, "Not found (404)"},
 		"no service":   {404, `<html>404</html>`, false, "is ovirt-autoscaling installed and running there?"},
 		"proxy":        {503, `<html>503</html>`, false, "503 Service Unavailable, is ovirt-autoscaling"},
 		"conflict":     {409, `{"detail":"An autoscaling group named a exists"}`, false, "An autoscaling group named a exists (409)"},
@@ -70,7 +76,7 @@ func TestClientErrors(t *testing.T) {
 			w.WriteHeader(tc.status)
 			fmt.Fprint(w, tc.body)
 		}))
-		_, err := New(Config{URL: server.URL}).Get(t.Context(), "groups", "g")
+		_, err := New(Config{Name: "ovirt-autoscaling", URL: server.URL, Version: "v2"}).Get(t.Context(), "groups", "g")
 		server.Close()
 		if err == nil || errors.Is(err, ErrNotFound) != tc.notFound || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %v, not found: %v", name, err, errors.Is(err, ErrNotFound))
@@ -89,7 +95,7 @@ func TestClientLoginFails(t *testing.T) {
 }
 
 func TestURLOfEngine(t *testing.T) {
-	got, err := URLOfEngine("https://engine.example.com:8443/ovirt-engine/api")
+	got, err := URLOfEngine("https://engine.example.com:8443/ovirt-engine/api", "/ovirt-autoscaling-api")
 	if err != nil || got != "https://engine.example.com:8443/ovirt-autoscaling-api" {
 		t.Errorf("got %s, %v", got, err)
 	}
