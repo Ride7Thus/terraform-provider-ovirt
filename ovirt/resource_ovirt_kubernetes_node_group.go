@@ -29,7 +29,14 @@ func kubernetesNodeGroupFields() map[string]*schema.Schema {
 		return &schema.Schema{Type: schema.TypeInt, Required: true, ValidateFunc: validation.IntAtLeast(1), Description: description}
 	}
 	return map[string]*schema.Schema{
-		"name":         kubernetesNameSchema(),
+		"name": kubernetesNameSchema(),
+		"os": {
+			Type:        schema.TypeString,
+			Optional:    true,
+			Computed:    true,
+			ForceNew:    true,
+			Description: "Operating system of the nodes, the one of the Kubernetes cluster if not set",
+		},
 		"cpu":          size("vCPUs of a node. A change replaces the nodes one after another"),
 		"memory_gb":    size("Memory of a node. A change replaces the nodes one after another"),
 		"disk_size_gb": size("Disk of a node. A change replaces the nodes one after another"),
@@ -84,7 +91,10 @@ func kubernetesScalingFields() map[string]*schema.Schema {
 }
 
 func kubernetesNodeGroupAttributes() map[string]*schema.Schema {
-	return computedFields(schema.TypeString, "status", "autoscaling_group_id")
+	return mergeFields(
+		computedFields(schema.TypeString, "status", "autoscaling_group_id", "kubernetes_version", "platform_version"),
+		computedFields(schema.TypeBool, "upgrade_available"),
+	)
 }
 
 func resourceOvirtKubernetesNodeGroup(c *providerContext) *schema.Resource {
@@ -101,10 +111,18 @@ func resourceOvirtKubernetesNodeGroup(c *providerContext) *schema.Resource {
 			Delete: schema.DefaultTimeout(30 * time.Minute),
 		},
 		CustomizeDiff: func(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
-			return planSizes(d, "desired_size")
+			if err := planSizes(d, "desired_size"); err != nil {
+				return err
+			}
+			return planNodeGroupUpgrade(d)
 		},
 		Schema: mergeFields(kubernetesNodeGroupFields(), kubernetesScalingFields(), kubernetesNodeGroupAttributes(), map[string]*schema.Schema{
 			"kubernetes_cluster_id": kubernetesClusterIDSchema(),
+			"upgrade_trigger": {
+				Type:        schema.TypeString,
+				Optional:    true,
+				Description: "Another value replaces the nodes by ones of the image the catalog has now, for example the ID of its template",
+			},
 			"force_delete": {
 				Type:        schema.TypeBool,
 				Optional:    true,
@@ -113,6 +131,20 @@ func resourceOvirtKubernetesNodeGroup(c *providerContext) *schema.Resource {
 			},
 		}),
 	}
+}
+
+// planNodeGroupUpgrade shows in the plan that the nodes get another image.
+func planNodeGroupUpgrade(d *schema.ResourceDiff) error {
+	const key = "upgrade_trigger"
+	if d.Id() == "" || d.NewValueKnown(key) && (!d.HasChange(key) || d.Get(key).(string) == "") {
+		return nil
+	}
+	for _, computed := range []string{"platform_version", "upgrade_available"} {
+		if err := d.SetNewComputed(computed); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *providerContext) resourceOvirtKubernetesNodeGroupCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
@@ -168,9 +200,16 @@ func (c *providerContext) resourceOvirtKubernetesNodeGroupUpdate(ctx context.Con
 			return err
 		}
 	}
+	// without another image in the catalog, the service does nothing
+	upgrade := d.HasChange("upgrade_trigger") && d.Get("upgrade_trigger").(string) != ""
+	if upgrade {
+		if _, err := c.kubernetes.Create(ctx, nil, "node-groups", d.Id(), "upgrade"); err != nil {
+			return fmt.Errorf("failed to upgrade node group %s: %w", d.Id(), err)
+		}
+	}
 	// what follows is no longer about the configuration of the group
 	d.Partial(false)
-	if len(changes) > 0 {
+	if len(changes) > 0 || upgrade {
 		if err := c.waitForNodeGroup(ctx, d.Id(), d.Timeout(schema.TimeoutUpdate)); err != nil {
 			return err
 		}

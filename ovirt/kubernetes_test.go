@@ -3,6 +3,7 @@ package ovirt
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-go/tfprotov5"
@@ -196,6 +197,103 @@ data "ovirt_kubernetes_clusters" "d" {
 					resource.TestCheckResourceAttrWith(group, "id", same(&groupID)),
 				),
 			},
+		},
+	})
+}
+
+// Both groups have an image of their own. Only the one with the trigger gets the new image,
+// in the same apply as the catalog.
+func TestAccOvirtKubernetes_upgrade(t *testing.T) {
+	values := testAccSkipUnlessSet(t, envTestKubernetesSubnet, envTestKubernetesExternal, envTestVnicProfile, envTestKubernetesImages)
+	t.Setenv("OVIRT_LEGACY_NETWORK", "false")
+	var releases, templates [2]string
+	for i, image := range strings.SplitN(values[3], ",", 2) {
+		releases[i], templates[i], _ = strings.Cut(image, "=")
+	}
+	if templates[1] == "" {
+		t.Fatalf("%s must have two images", envTestKubernetesImages)
+	}
+	name := testAccName("k8sup")
+	config := func(image int) string {
+		return fmt.Sprintf(`
+resource "ovirt_kubernetes_version" "v" {
+  version    = "%[2]s"
+  default_os = "tfacc-1"
+  images {
+    os          = "tfacc-1"
+    patch       = "%[3]s"
+    template_id = "%[4]s"
+  }
+  images {
+    os          = "tfacc-2"
+    patch       = "%[3]s"
+    template_id = "%[4]s"
+  }
+}
+
+resource "ovirt_kubernetes_cluster" "c" {
+  name               = "%[1]s"
+  kubernetes_version = ovirt_kubernetes_version.v.version
+  network {
+    subnet_id           = "%[5]s"
+    external_network_id = "%[6]s"
+    vnic_profile_id     = "%[7]s"
+  }
+}
+
+resource "ovirt_kubernetes_node_group" "one" {
+  kubernetes_cluster_id = ovirt_kubernetes_cluster.c.id
+  name                  = "one"
+  min_size              = 1
+  max_size              = 2
+  cpu                   = 1
+  memory_gb             = 2
+  disk_size_gb          = 40
+  upgrade_trigger       = one([for i in ovirt_kubernetes_version.v.images : i.template_id if i.os == "tfacc-1"])
+}
+
+resource "ovirt_kubernetes_node_group" "two" {
+  kubernetes_cluster_id = ovirt_kubernetes_cluster.c.id
+  name                  = "two"
+  os                    = "tfacc-2"
+  min_size              = 1
+  max_size              = 2
+  cpu                   = 1
+  memory_gb             = 2
+  disk_size_gb          = 40
+}
+`, name, releases[0][:strings.LastIndex(releases[0], ".")], releases[image], templates[image], values[0], values[1], values[2])
+	}
+	const one, two = "ovirt_kubernetes_node_group.one", "ovirt_kubernetes_node_group.two"
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV5ProviderFactories: testAccServerFactories,
+		CheckDestroy:             testAccCheckKubernetesDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: config(0),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(one, "os", "tfacc-1"),
+					resource.TestCheckResourceAttr(two, "os", "tfacc-2"),
+					resource.TestCheckResourceAttr(one, "platform_version", releases[0]),
+					resource.TestCheckResourceAttr(one, "upgrade_available", "false"),
+				),
+			},
+			{
+				Config: config(1),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(one, "status", "ACTIVE"),
+					resource.TestCheckResourceAttr(one, "platform_version", releases[1]),
+					resource.TestCheckResourceAttr(one, "upgrade_available", "false"),
+					resource.TestCheckResourceAttr(two, "platform_version", releases[0]),
+				),
+			},
+			{
+				// the group is read before the catalog changes, so it is known only now
+				RefreshState: true,
+				Check:        resource.TestCheckResourceAttr(two, "upgrade_available", "true"),
+			},
+			{ResourceName: one, ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"upgrade_trigger"}},
 		},
 	})
 }

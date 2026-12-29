@@ -171,7 +171,7 @@ func TestKubernetesClusterDeleteProtected(t *testing.T) {
 }
 
 const fakeNodeGroup = `{"id":"n","cluster_id":"c","name":"web","status":"%s","status_reason":%s,"scaling":{"min_size":%d,"desired_size":%d,"max_size":5},
-	"nodes_ready":%d,"cpu":%d,"memory_gb":8,"disk_size_gb":60,"labels":%s,"taints":%s,"ovirt_cluster_id":null,"vnic_profile_id":null,"autoscaling_group_id":"g"}`
+	"nodes_ready":%d,"os":"debian-13","kubernetes_version":"1.37","platform_version":"1.37.4","upgrade_available":true,"cpu":%d,"memory_gb":8,"disk_size_gb":60,"labels":%s,"taints":%s,"ovirt_cluster_id":null,"vnic_profile_id":null,"autoscaling_group_id":"g"}`
 
 func TestKubernetesNodeGroup(t *testing.T) {
 	const taints = `[{"key":"dedicated","value":"db","effect":"NoSchedule"},{"key":"spare","value":"","effect":"NoExecute"}]`
@@ -211,6 +211,37 @@ func TestKubernetesNodeGroup(t *testing.T) {
 		t.Fatalf("got %s", strings.Join(got, "\n"))
 	}
 	checkRequests(t, got[1:], `PATCH node-groups/n {"scaling":{"min_size":2},"cpu":4,"labels":{},"taints":[]}`)
+}
+
+// An image in the catalog alone replaces no nodes, only another trigger does.
+func TestKubernetesNodeGroupUpgrade(t *testing.T) {
+	old := fmt.Sprintf(fakeNodeGroup, "ACTIVE", "null", 1, 1, 1, 2, `{}`, `[]`)
+	c, requests := fakeService(t, map[string][]string{
+		"POST clusters/c/node-groups": {old},
+		"GET node-groups/n":           {old},
+		"POST node-groups/n/upgrade":  {old},
+	})
+	r := resourceOvirtKubernetesNodeGroup(c)
+	config := map[string]interface{}{"kubernetes_cluster_id": "c", "name": "web", "min_size": 1, "max_size": 5, "cpu": 2, "memory_gb": 8,
+		"disk_size_gb": 60, "upgrade_trigger": "template 1"}
+	state := applyResource(t, r, nil, config)
+	if state.Attributes["os"] != "debian-13" || state.Attributes["upgrade_available"] != "true" || state.Attributes["platform_version"] != "1.37.4" {
+		t.Errorf("got %v", state.Attributes)
+	}
+	config["upgrade_trigger"] = "template 2"
+	diff, err := r.Diff(t.Context(), state, terraform.NewResourceConfigRaw(config), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version := diff.Attributes["platform_version"]; version == nil || !version.NewComputed || diff.RequiresNew() {
+		t.Errorf("the plan does not show the upgrade: %v", diff)
+	}
+	state = applyResource(t, r, state, config)
+	delete(config, "upgrade_trigger")
+	applyResource(t, r, state, config)
+	if got := requests(); len(got) != 2 || got[1] != "POST node-groups/n/upgrade" {
+		t.Errorf("got %s", strings.Join(got, "\n"))
+	}
 }
 
 func TestKubernetesNodeGroupDelete(t *testing.T) {

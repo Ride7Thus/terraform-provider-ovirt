@@ -36,7 +36,7 @@ it is deleted.
   * `vip_subnet_id` - (Optional) The ID of the `ovirt_subnet` of the load balancer, behind the same router. The one of the nodes if not set.
   * `pod_cidr` - (Optional) The addresses of the pods, `/8` to `/24`. Default is `10.244.0.0/16`.
   * `service_cidr` - (Optional) The addresses of the services, `/12` to `/28`. Default is `10.96.0.0/12`.
-* `os` - (Optional) The operating system of all nodes, one of the images of the version. Its default one if not set. Changing this creates a new cluster.
+* `os` - (Optional) The operating system of the control plane, and of node groups that set none. It is one of the images of the version, its default one if not set. Changing this creates a new cluster.
 * `control_plane` - (Optional) The VMs of the control plane. Changing this creates a new cluster, removing the block changes nothing.
   * `replicas` - (Optional) The number of VMs: 1, 3 or 5, as far as the service supports it. Default is 1.
   * `cpu` - (Optional) The vCPUs of a VM, at least 2. Default is 2.

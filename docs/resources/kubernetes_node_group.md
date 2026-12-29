@@ -30,6 +30,7 @@ resource "ovirt_kubernetes_node_group" "db" {
 
 * `kubernetes_cluster_id` - (Required) The ID of the Kubernetes cluster. Changing this creates a new group.
 * `name` - (Required) The name, up to 40 lowercase letters, digits and `-`. Changing this creates a new group.
+* `os` - (Optional) The operating system of the nodes, one of the images of the version of the cluster. The one of the cluster if not set. Changing this creates a new group.
 * `min_size` - (Required) The smallest number of nodes.
 * `max_size` - (Required) The largest number of nodes, at least 1.
 * `desired_size` - (Optional) The number of nodes. If it is not set, a new group has `min_size` nodes, and later Terraform leaves the number as it is, within the limits. Do not set it if something else changes it.
@@ -43,6 +44,7 @@ resource "ovirt_kubernetes_node_group" "db" {
   * `effect` - (Required) `NoSchedule`, `PreferNoSchedule` or `NoExecute`.
 * `ovirt_cluster_id` - (Optional) The ID of the oVirt cluster of the VMs, the one of the Kubernetes cluster if not set. Changing this creates a new group.
 * `vnic_profile_id` - (Optional) The ID of the vNIC profile of the nodes, one of the same network as that of the Kubernetes cluster, which is the default. Changing this creates a new group.
+* `upgrade_trigger` - (Optional) Any text. Another one replaces the nodes by ones of the image the catalog has now, see [below](#upgrade).
 * `force_delete` - (Optional) Delete the VMs at once, without draining the nodes. It has to be applied before the deletion. Default is `false`.
 
 A change of `cpu`, `memory_gb` or `disk_size_gb` replaces the nodes one after another. A change of `labels` or `taints` also applies to the
@@ -50,10 +52,31 @@ nodes there are.
 
 Terraform waits until all nodes are ready. If they are not in time, the error has the reason the service gives.
 
+## Upgrade
+
+The nodes stay as they are when their image in the [catalog](kubernetes_version.md) changes. They are replaced one after another, each
+drained before, once `upgrade_trigger` changes. Without a newer image, nothing happens. With the ID of the template, the upgrade follows
+the catalog in the same apply:
+
+```hcl
+resource "ovirt_kubernetes_node_group" "web" {
+  # ...
+  os              = "debian-13"
+  upgrade_trigger = one([for i in ovirt_kubernetes_version.v1_37.images : i.template_id if i.os == "debian-13"])
+}
+```
+
+The plan shows a change of `upgrade_trigger` and of `platform_version`. To upgrade at a time of your choice, set it to a text of your own
+instead, such as a date, and change it then. Removing it upgrades nothing. Adding it to a group that exists, as after an import, counts as
+a change.
+
 ## Attributes Reference
 
 * `id` - The ID of the group
 * `status` - `ACTIVE`, `DEGRADED` if nodes are missing, or another state of the service
+* `kubernetes_version` - The minor version of Kubernetes of the nodes, e.g. `1.37`
+* `platform_version` - The release of Kubernetes in their image, e.g. `1.37.4`
+* `upgrade_available` - Whether the catalog has another image for them
 * `autoscaling_group_id` - The ID of the [autoscaling group](autoscaling_group.md) of the VMs. It belongs to the service, do not manage it with Terraform
 
 ## Timeouts

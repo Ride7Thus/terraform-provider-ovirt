@@ -96,8 +96,12 @@ func (c *Client) List(ctx context.Context, path ...string) ([]Object, error) {
 	return objects, c.do(ctx, http.MethodGet, path, nil, nil, &objects)
 }
 
+// Create makes an object, or starts something: then there may be no fields.
 func (c *Client) Create(ctx context.Context, fields Fields, path ...string) (Object, error) {
 	var object Object
+	if fields == nil {
+		return object, c.do(ctx, http.MethodPost, path, nil, nil, &object)
+	}
 	return object, c.do(ctx, http.MethodPost, path, nil, fields, &object)
 }
 

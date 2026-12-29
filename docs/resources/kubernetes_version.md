@@ -34,8 +34,9 @@ resource "ovirt_kubernetes_version" "v1_37" {
   * `template_id` - (Required) The ID of the template, built as `ovirt-k8s-service` describes it.
 * `status` - (Optional) `available` or `deprecated`: no new clusters, those there are keep working. Default is `available`.
 
-Another template is for new node groups, the nodes there are stay as they are. A version, or an image, cannot be removed while a cluster
-uses it.
+Another template is for new node groups. The nodes there are stay as they are until their group is
+[upgraded](kubernetes_node_group.md#upgrade). A version cannot be removed while a cluster uses it, nor an image while a cluster or a node
+group does.
 
 ## Attributes Reference
 

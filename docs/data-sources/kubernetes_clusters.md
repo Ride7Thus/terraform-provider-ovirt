@@ -28,7 +28,7 @@ It is an error if nothing matches.
 * `status_reason` - Why it has this status, may be empty
 * `kubernetes_version` - The minor version of Kubernetes
 * `platform_version` - The release of Kubernetes
-* `os` - The operating system of the nodes
+* `os` - The operating system of the control plane, and of node groups that set none
 * `endpoint` - The URL of the Kubernetes API, empty until there is one
 * `certificate_authority_data` - The CA certificate of the cluster, PEM in base64
 * `ovirt_cluster_id` - The ID of the oVirt cluster of the VMs, empty for the one of the template

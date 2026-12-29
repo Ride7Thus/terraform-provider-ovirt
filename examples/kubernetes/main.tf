@@ -10,10 +10,27 @@ variable "external_network_id" {
   description = "The external network of the router"
 }
 
-data "ovirt_kubernetes_versions" "all" {}
+variable "debian_template_id" { type = string }
+variable "ubuntu_template_id" { type = string }
+
+resource "ovirt_kubernetes_version" "v1_37" {
+  version    = "1.37"
+  default_os = "debian-13"
+
+  images {
+    os          = "debian-13"
+    patch       = "1.37.5"
+    template_id = var.debian_template_id
+  }
+  images {
+    os          = "ubuntu-24.04"
+    patch       = "1.37.5"
+    template_id = var.ubuntu_template_id
+  }
+}
 
 locals {
-  available = [for v in data.ovirt_kubernetes_versions.all.kubernetes_versions : v.version if v.status == "available"]
+  templates = { for i in ovirt_kubernetes_version.v1_37.images : i.os => i.template_id }
 }
 
 resource "ovirt_network" "nodes" {
@@ -45,7 +62,7 @@ resource "ovirt_vnic_profile" "nodes" {
 
 resource "ovirt_kubernetes_cluster" "prod" {
   name               = "prod"
-  kubernetes_version = local.available[0]
+  kubernetes_version = ovirt_kubernetes_version.v1_37.version
 
   network {
     vnic_profile_id     = ovirt_vnic_profile.nodes.id
@@ -62,6 +79,26 @@ resource "ovirt_kubernetes_node_group" "default" {
   cpu                   = 4
   memory_gb             = 8
   disk_size_gb          = 60
+  # another template in the catalog replaces the nodes
+  upgrade_trigger = local.templates["debian-13"]
+}
+
+resource "ovirt_kubernetes_node_group" "db" {
+  kubernetes_cluster_id = ovirt_kubernetes_cluster.prod.id
+  name                  = "db"
+  os                    = "ubuntu-24.04"
+  min_size              = 1
+  max_size              = 3
+  cpu                   = 8
+  memory_gb             = 32
+  disk_size_gb          = 100
+  labels                = { pool = "db" }
+
+  taints {
+    key    = "dedicated"
+    value  = "db"
+    effect = "NoSchedule"
+  }
 }
 
 output "endpoint" {

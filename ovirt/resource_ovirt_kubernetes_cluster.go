@@ -59,7 +59,7 @@ func kubernetesClusterFields() map[string]*schema.Schema {
 			Optional:    true,
 			Computed:    true,
 			ForceNew:    true,
-			Description: "Operating system of all nodes, the default one of the version if not set",
+			Description: "Operating system of the control plane, and of node groups that set none. The default one of the version if not set",
 		},
 		"control_plane": {
 			Type:     schema.TypeList,
