@@ -76,6 +76,7 @@ resource "ovirt_kubernetes_node_group" "default" {
   name                  = "default"
   min_size              = 2
   max_size              = 5
+  autoscaling           = true
   cpu                   = 4
   memory_gb             = 8
   disk_size_gb          = 60

@@ -117,5 +117,5 @@ against the API: there is no engine with the service to test on yet.
 | K8S-1 | done, mock | `ovirt_kubernetes_cluster`, `ovirt_kubernetes_node_group`, `ovirt_kubernetes_version` |
 | K8S-2 | done, mock | Data sources of clusters, nodes and versions |
 | K8S-3 | done, mock | Ephemeral resource `ovirt_kubernetes_kubeconfig` |
-| K8S-4 | done, mock | Operating system and upgrade of a node group |
+| K8S-4 | done, mock | Operating system, upgrade and autoscaling of a node group |
 | K8S-5 | open | Tests on an engine |

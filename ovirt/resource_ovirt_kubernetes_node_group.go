@@ -40,6 +40,12 @@ func kubernetesNodeGroupFields() map[string]*schema.Schema {
 		"cpu":          size("vCPUs of a node. A change replaces the nodes one after another"),
 		"memory_gb":    size("Memory of a node. A change replaces the nodes one after another"),
 		"disk_size_gb": size("Disk of a node. A change replaces the nodes one after another"),
+		"autoscaling": {
+			Type:        schema.TypeBool,
+			Optional:    true,
+			Default:     false,
+			Description: "The number of nodes follows the pods, from min_size to max_size",
+		},
 		"labels": {
 			Type:        schema.TypeMap,
 			Optional:    true,
@@ -85,9 +91,21 @@ func kubernetesScalingFields() map[string]*schema.Schema {
 			Optional:     true,
 			Computed:     true,
 			ValidateFunc: validation.IntAtLeast(0),
-			Description:  "Number of nodes. If it is not set, a new group has min_size, and later it stays as it is",
+			DiffSuppressFunc: func(_, _, _ string, d *schema.ResourceData) bool {
+				return d.Id() != "" && staysAutoscaled(d)
+			},
+			Description: "Number of nodes. If it is not set, a new group has min_size, and later it stays as it is",
 		},
 	}
+}
+
+// staysAutoscaled tells that only the service sets desired_size, and refuses another one. It
+// takes one together with a change of autoscaling.
+func staysAutoscaled(d interface {
+	GetChange(string) (interface{}, interface{})
+}) bool {
+	before, after := d.GetChange("autoscaling")
+	return before == true && after == true
 }
 
 func kubernetesNodeGroupAttributes() map[string]*schema.Schema {
@@ -111,7 +129,12 @@ func resourceOvirtKubernetesNodeGroup(c *providerContext) *schema.Resource {
 			Delete: schema.DefaultTimeout(30 * time.Minute),
 		},
 		CustomizeDiff: func(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
-			if err := planSizes(d, "desired_size"); err != nil {
+			desired := "desired_size"
+			if d.Id() != "" && staysAutoscaled(d) {
+				// the service moves it into new limits
+				desired = ""
+			}
+			if err := planSizes(d, desired); err != nil {
 				return err
 			}
 			return planNodeGroupUpgrade(d)
@@ -189,7 +212,7 @@ func (c *providerContext) resourceOvirtKubernetesNodeGroupUpdate(ctx context.Con
 	changes := changedFields(d, kubernetesNodeGroupFields())
 	// only what has changed: something else may change the number of nodes meanwhile
 	scaling := changedFields(d, kubernetesScalingFields())
-	if desired := sizeInRange(d, "desired_size"); desired != d.Get("desired_size").(int) {
+	if desired := sizeInRange(d, "desired_size"); desired != d.Get("desired_size").(int) && !staysAutoscaled(d) {
 		scaling["desired_size"] = desired
 	}
 	if len(scaling) > 0 {

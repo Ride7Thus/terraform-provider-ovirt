@@ -171,7 +171,7 @@ func TestKubernetesClusterDeleteProtected(t *testing.T) {
 }
 
 const fakeNodeGroup = `{"id":"n","cluster_id":"c","name":"web","status":"%s","status_reason":%s,"scaling":{"min_size":%d,"desired_size":%d,"max_size":5},
-	"nodes_ready":%d,"os":"debian-13","kubernetes_version":"1.37","platform_version":"1.37.4","upgrade_available":true,"cpu":%d,"memory_gb":8,"disk_size_gb":60,"labels":%s,"taints":%s,"ovirt_cluster_id":null,"vnic_profile_id":null,"autoscaling_group_id":"g"}`
+	"nodes_ready":%d,"os":"debian-13","kubernetes_version":"1.37","platform_version":"1.37.4","upgrade_available":true,"autoscaling":false,"cpu":%d,"memory_gb":8,"disk_size_gb":60,"labels":%s,"taints":%s,"ovirt_cluster_id":null,"vnic_profile_id":null,"autoscaling_group_id":"g"}`
 
 func TestKubernetesNodeGroup(t *testing.T) {
 	const taints = `[{"key":"dedicated","value":"db","effect":"NoSchedule"},{"key":"spare","value":"","effect":"NoExecute"}]`
@@ -211,6 +211,50 @@ func TestKubernetesNodeGroup(t *testing.T) {
 		t.Fatalf("got %s", strings.Join(got, "\n"))
 	}
 	checkRequests(t, got[1:], `PATCH node-groups/n {"scaling":{"min_size":2},"cpu":4,"labels":{},"taints":[]}`)
+}
+
+// With autoscaling the service refuses another desired_size, unless autoscaling changes too.
+func TestKubernetesNodeGroupAutoscaling(t *testing.T) {
+	group := func(autoscaling string, minSize, desired int) string {
+		return strings.Replace(fmt.Sprintf(fakeNodeGroup, "ACTIVE", "null", minSize, desired, desired, 2, `{}`, `[]`), `"autoscaling":false`, `"autoscaling":`+autoscaling, 1)
+	}
+	c, requests := fakeService(t, map[string][]string{
+		"POST clusters/c/node-groups": {group("true", 1, 2)},
+		// more pods, then min_size 5, then autoscaling is off
+		"GET node-groups/n":   {group("true", 1, 2), group("true", 1, 2), group("true", 1, 4), group("true", 5, 5), group("true", 5, 5), group("false", 5, 5)},
+		"PATCH node-groups/n": {`{}`},
+	})
+	r := resourceOvirtKubernetesNodeGroup(c)
+	config := map[string]interface{}{"kubernetes_cluster_id": "c", "name": "web", "min_size": 1, "max_size": 5, "desired_size": 2, "autoscaling": true,
+		"cpu": 2, "memory_gb": 8, "disk_size_gb": 60}
+	state := applyResource(t, r, nil, config)
+	state, diags := r.RefreshWithoutUpgrade(t.Context(), state, nil)
+	if diags.HasError() || state.Attributes["desired_size"] != "4" {
+		t.Fatalf("got %v, %v", state, diags)
+	}
+	diff, err := r.Diff(t.Context(), state, terraform.NewResourceConfigRaw(config), nil)
+	if err != nil || diff != nil && len(diff.Attributes) > 0 {
+		t.Errorf("the plan changes what the service has set: %v, %v", diff, err)
+	}
+	config["min_size"] = 5
+	state = applyResource(t, r, state, config)
+	config["autoscaling"], config["desired_size"] = false, 5
+	applyResource(t, r, state, config)
+	got := requests()
+	if len(got) != 3 || !strings.Contains(got[0], `"autoscaling":true`) || !strings.Contains(got[0], `"desired_size":2`) {
+		t.Fatalf("got %s", strings.Join(got, "\n"))
+	}
+	checkRequests(t, got[1:], `PATCH node-groups/n {"scaling":{"min_size":5}}`, `PATCH node-groups/n {"autoscaling":false}`)
+
+	// both at once
+	state.Attributes["desired_size"], state.Attributes["min_size"] = "4", "1"
+	config["min_size"], config["desired_size"] = 1, 3
+	if diff, err = r.Diff(t.Context(), state, terraform.NewResourceConfigRaw(config), nil); err != nil {
+		t.Fatal(err)
+	}
+	if size := diff.Attributes["desired_size"]; size == nil || size.New != "3" {
+		t.Errorf("the plan does not set the size when autoscaling ends: %v", diff)
+	}
 }
 
 // An image in the catalog alone replaces no nodes, only another trigger does.

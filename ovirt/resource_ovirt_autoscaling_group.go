@@ -189,7 +189,7 @@ func (c *providerContext) planAutoscalingGroup(_ context.Context, d *schema.Reso
 	return planSizes(d, "desired_capacity")
 }
 
-// planSizes checks the sizes of a group.
+// planSizes checks the sizes of a group, without a key for the desired one only the limits.
 func planSizes(d *schema.ResourceDiff, desiredKey string) error {
 	if !d.NewValueKnown("min_size") || !d.NewValueKnown("max_size") {
 		return nil
@@ -197,6 +197,9 @@ func planSizes(d *schema.ResourceDiff, desiredKey string) error {
 	minSize, maxSize := d.Get("min_size").(int), d.Get("max_size").(int)
 	if minSize > maxSize {
 		return fmt.Errorf("min_size (%d) must not be greater than max_size (%d)", minSize, maxSize)
+	}
+	if desiredKey == "" {
+		return nil
 	}
 	// the service would change it at once, and every plan would change it back
 	if config := d.GetRawConfig(); !config.IsNull() && d.NewValueKnown(desiredKey) && !config.GetAttr(desiredKey).IsNull() {

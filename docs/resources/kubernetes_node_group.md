@@ -33,7 +33,8 @@ resource "ovirt_kubernetes_node_group" "db" {
 * `os` - (Optional) The operating system of the nodes, one of the images of the version of the cluster. The one of the cluster if not set. Changing this creates a new group.
 * `min_size` - (Required) The smallest number of nodes.
 * `max_size` - (Required) The largest number of nodes, at least 1.
-* `desired_size` - (Optional) The number of nodes. If it is not set, a new group has `min_size` nodes, and later Terraform leaves the number as it is, within the limits. Do not set it if something else changes it.
+* `desired_size` - (Optional) The number of nodes. If it is not set, a new group has `min_size` nodes, and later Terraform leaves the number as it is, within the limits. With `autoscaling`, it is only the number a new group starts with.
+* `autoscaling` - (Optional) Let the number of nodes follow the pods, from `min_size` to `max_size`: nodes are added for pods without room, and removed when they are hardly used. Default is `false`. When you turn it off, `desired_size` counts again.
 * `cpu` - (Required) The vCPUs of a node.
 * `memory_gb` - (Required) The memory of a node in GiB.
 * `disk_size_gb` - (Required) The disk of a node in GiB, not smaller than the one of the template.

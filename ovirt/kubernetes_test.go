@@ -197,6 +197,36 @@ data "ovirt_kubernetes_clusters" "d" {
 					resource.TestCheckResourceAttrWith(group, "id", same(&groupID)),
 				),
 			},
+			{
+				Config: config(false, "", `
+  min_size     = 2
+  desired_size = 2
+  cpu          = 2
+  memory_gb    = 2
+  autoscaling  = true`),
+				Check: resource.TestCheckResourceAttr(group, "autoscaling", "true"),
+			},
+			{
+				// the service moves the size, and the next plan has to be empty
+				Config: config(false, "", `
+  min_size     = 3
+  desired_size = 2
+  cpu          = 2
+  memory_gb    = 2
+  autoscaling  = true`),
+				Check: resource.TestCheckResourceAttr(group, "desired_size", "3"),
+			},
+			{
+				Config: config(false, "", `
+  min_size     = 1
+  desired_size = 1
+  cpu          = 2
+  memory_gb    = 2`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(group, "autoscaling", "false"),
+					resource.TestCheckResourceAttr(group, "desired_size", "1"),
+				),
+			},
 		},
 	})
 }
