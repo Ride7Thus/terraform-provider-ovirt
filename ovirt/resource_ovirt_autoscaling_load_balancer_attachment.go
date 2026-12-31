@@ -12,8 +12,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 
-	"github.com/ovirt/terraform-provider-ovirt/internal/autoscaling"
 	"github.com/ovirt/terraform-provider-ovirt/internal/sdn"
+	"github.com/ovirt/terraform-provider-ovirt/internal/service"
 )
 
 func resourceOvirtAutoscalingLoadBalancerAttachment(c *providerContext) *schema.Resource {
@@ -71,7 +71,7 @@ func (c *providerContext) resourceOvirtAutoscalingLoadBalancerAttachmentCreate(c
 	if err != nil {
 		return diag.FromErr(err)
 	}
-	request := autoscaling.Fields{
+	request := service.Fields{
 		"pool_id":              pool,
 		"protocol_port":        d.Get("port"),
 		"deregistration_delay": d.Get("deregistration_delay"),
@@ -90,9 +90,9 @@ func (c *providerContext) resourceOvirtAutoscalingLoadBalancerAttachmentCreate(c
 }
 
 // groupAttachment returns nil if the group does not have it, or does not exist.
-func (c *providerContext) groupAttachment(ctx context.Context, groupID string, match func(attachment autoscaling.Object) bool) (autoscaling.Object, error) {
+func (c *providerContext) groupAttachment(ctx context.Context, groupID string, match func(attachment service.Object) bool) (service.Object, error) {
 	attachments, err := c.autoscaling.List(ctx, "groups", groupID, "load-balancers")
-	if err != nil && !errors.Is(err, autoscaling.ErrNotFound) {
+	if err != nil && !errors.Is(err, service.ErrNotFound) {
 		return nil, err
 	}
 	for _, attachment := range attachments {
@@ -108,7 +108,7 @@ func (c *providerContext) resourceOvirtAutoscalingLoadBalancerAttachmentRead(ctx
 	if err != nil {
 		return err
 	}
-	attachment, err := c.groupAttachment(ctx, d.Get("autoscaling_group_id").(string), func(attachment autoscaling.Object) bool {
+	attachment, err := c.groupAttachment(ctx, d.Get("autoscaling_group_id").(string), func(attachment service.Object) bool {
 		return attachment["id"] == d.Id() && attachment["state"] != "Removing"
 	})
 	if err != nil {
@@ -135,7 +135,7 @@ func (c *providerContext) resourceOvirtAutoscalingLoadBalancerAttachmentRead(ctx
 
 func (c *providerContext) resourceOvirtAutoscalingLoadBalancerAttachmentUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) error {
 	d.Partial(true)
-	_, err := c.autoscaling.Update(ctx, autoscaling.Fields{"deregistration_delay": d.Get("deregistration_delay")},
+	_, err := c.autoscaling.Update(ctx, service.Fields{"deregistration_delay": d.Get("deregistration_delay")},
 		"load-balancer-attachments", d.Id())
 	if err != nil {
 		return err
@@ -146,7 +146,7 @@ func (c *providerContext) resourceOvirtAutoscalingLoadBalancerAttachmentUpdate(c
 
 func (c *providerContext) resourceOvirtAutoscalingLoadBalancerAttachmentDelete(ctx context.Context, d *schema.ResourceData, _ interface{}) error {
 	err := c.autoscaling.Delete(ctx, "load-balancer-attachments", d.Id())
-	if errors.Is(err, autoscaling.ErrNotFound) {
+	if errors.Is(err, service.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
@@ -155,7 +155,7 @@ func (c *providerContext) resourceOvirtAutoscalingLoadBalancerAttachmentDelete(c
 	// Open connections go on for deregistration_delay. The listener must not be deleted
 	// before that.
 	return c.waitUntilGone(ctx, fmt.Sprintf("load balancer attachment %s", d.Id()), d.Timeout(schema.TimeoutDelete), func() (bool, error) {
-		attachment, err := c.groupAttachment(ctx, d.Get("autoscaling_group_id").(string), func(attachment autoscaling.Object) bool {
+		attachment, err := c.groupAttachment(ctx, d.Get("autoscaling_group_id").(string), func(attachment service.Object) bool {
 			return attachment["id"] == d.Id()
 		})
 		return attachment == nil && err == nil, err
@@ -181,7 +181,7 @@ func (c *providerContext) importAutoscalingLoadBalancerAttachment(ctx context.Co
 	if err != nil {
 		return nil, err
 	}
-	attachment, err := c.groupAttachment(ctx, parts[0], func(attachment autoscaling.Object) bool {
+	attachment, err := c.groupAttachment(ctx, parts[0], func(attachment service.Object) bool {
 		return attachment["pool_id"] == pool && attachment["protocol_port"] == float64(port)
 	})
 	if err != nil {

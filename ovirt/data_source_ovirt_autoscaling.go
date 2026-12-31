@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+
+	"github.com/ovirt/terraform-provider-ovirt/internal/service"
 )
 
 func computedFields(fieldType schema.ValueType, names ...string) map[string]*schema.Schema {
@@ -24,12 +26,17 @@ func mergeFields(all ...map[string]*schema.Schema) map[string]*schema.Schema {
 	return result
 }
 
-// autoscalingDataSource has all objects of a collection whose name matches name_regex.
 func autoscalingDataSource(c *providerContext, name, collection, description string, attributes map[string]*schema.Schema) *schema.Resource {
+	return serviceDataSource(func() *service.Client { return c.autoscaling }, name, collection, description, attributes)
+}
+
+// serviceDataSource has all objects of a collection whose name matches name_regex. The
+// client is there only once the provider is configured.
+func serviceDataSource(client func() *service.Client, name, collection, description string, attributes map[string]*schema.Schema) *schema.Resource {
 	return &schema.Resource{
 		Description: description,
 		ReadWithoutTimeout: withContext(func(ctx context.Context, d *schema.ResourceData, _ interface{}) error {
-			objects, err := c.autoscaling.List(ctx, collection)
+			objects, err := client().List(ctx, collection)
 			if err != nil {
 				return err
 			}
@@ -52,7 +59,8 @@ func autoscalingDataSource(c *providerContext, name, collection, description str
 func flattenAttributes(attributes map[string]*schema.Schema, object map[string]interface{}) map[string]interface{} {
 	values := map[string]interface{}{}
 	for key, field := range attributes {
-		values[key] = fromAPI(field, object[apiName(key)])
+		value, _ := apiValue(object, key)
+		values[key] = fromAPI(field, value)
 	}
 	return values
 }

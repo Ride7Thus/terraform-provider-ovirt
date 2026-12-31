@@ -37,6 +37,13 @@ const (
 	envTestOVNSecondaryIPs = "OVIRT_TEST_OVN_SECONDARY_IPS"
 	// 1 if ovirt-autoscaling runs next to the engine, the template needs a guest agent
 	envTestAutoscaling = "OVIRT_TEST_AUTOSCALING"
+	// a subnet with a router to the external network, for a cluster of ovirt-k8s-service. The
+	// vNIC profile is one of the network of the subnet
+	envTestKubernetesSubnet   = "OVIRT_TEST_KUBERNETES_SUBNET_ID"
+	envTestKubernetesExternal = "OVIRT_TEST_KUBERNETES_EXTERNAL_NETWORK_ID"
+	// <release>=<template ID>,<release>=<template ID>: two images of nodes of a minor version
+	// that is not in the catalog of ovirt-k8s-service
+	envTestKubernetesImages = "OVIRT_TEST_KUBERNETES_IMAGES"
 	// <name>@<authz> of a directory user that is not in the engine yet
 	envTestUser = "OVIRT_TEST_USER"
 )

@@ -10,7 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 
-	"github.com/ovirt/terraform-provider-ovirt/internal/autoscaling"
+	"github.com/ovirt/terraform-provider-ovirt/internal/service"
 )
 
 func idSetSchema(description string) *schema.Schema {
@@ -193,7 +193,7 @@ func resourceOvirtLaunchTemplate(c *providerContext) *schema.Resource {
 		ReadWithoutTimeout:   withContext(c.resourceOvirtLaunchTemplateRead),
 		UpdateWithoutTimeout: c.resourceOvirtLaunchTemplateUpdate,
 		DeleteWithoutTimeout: withContext(func(ctx context.Context, d *schema.ResourceData, _ interface{}) error {
-			if err := c.autoscaling.Delete(ctx, "launch-templates", d.Id()); err != nil && !errors.Is(err, autoscaling.ErrNotFound) {
+			if err := c.autoscaling.Delete(ctx, "launch-templates", d.Id()); err != nil && !errors.Is(err, service.ErrNotFound) {
 				return err
 			}
 			return nil
@@ -238,7 +238,7 @@ func versionNumber(value interface{}) string {
 
 func (c *providerContext) resourceOvirtLaunchTemplateRead(ctx context.Context, d *schema.ResourceData, _ interface{}) error {
 	template, err := c.autoscaling.Get(ctx, "launch-templates", d.Id())
-	if errors.Is(err, autoscaling.ErrNotFound) {
+	if errors.Is(err, service.ErrNotFound) {
 		d.SetId("")
 		return nil
 	}

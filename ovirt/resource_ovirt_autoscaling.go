@@ -8,7 +8,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 
-	"github.com/ovirt/terraform-provider-ovirt/internal/autoscaling"
+	"github.com/ovirt/terraform-provider-ovirt/internal/service"
 )
 
 func resourceOvirtAutoscalingClusterProfile(c *providerContext) *schema.Resource {
@@ -181,7 +181,7 @@ func resourceOvirtAutoscalingNotification(c *providerContext) *schema.Resource {
 			return err
 		}
 		notifications, err := c.autoscaling.List(ctx, "groups", ids[0], "notifications")
-		if err != nil && !errors.Is(err, autoscaling.ErrNotFound) {
+		if err != nil && !errors.Is(err, service.ErrNotFound) {
 			return err
 		}
 		for _, notification := range notifications {
@@ -209,7 +209,7 @@ func resourceOvirtAutoscalingNotification(c *providerContext) *schema.Resource {
 		ReadWithoutTimeout:   withContext(read),
 		UpdateWithoutTimeout: withContext(put),
 		DeleteWithoutTimeout: withContext(func(ctx context.Context, d *schema.ResourceData, _ interface{}) error {
-			if err := c.autoscaling.Delete(ctx, path(d)...); err != nil && !errors.Is(err, autoscaling.ErrNotFound) {
+			if err := c.autoscaling.Delete(ctx, path(d)...); err != nil && !errors.Is(err, service.ErrNotFound) {
 				return err
 			}
 			return nil

@@ -44,6 +44,7 @@ The following arguments are supported:
 * `insecure` - (Optional) Disable oVirt engine certificate verification. This is *not* recommended. If omitted, the `OVIRT_INSECURE` environment variable is used.
 * `legacy_network` - (Optional) Manage networks only through the engine, see below. Default is `true`. If omitted, the `OVIRT_LEGACY_NETWORK` environment variable is used.
 * `autoscaling_url` - (Optional) The URL of `ovirt-autoscaling`, see [below](#autoscaling). Default is `/ovirt-autoscaling-api` on the host of `url`. If omitted, the `OVIRT_AUTOSCALING_URL` environment variable is used.
+* `kubernetes_url` - (Optional) The URL of `ovirt-k8s-service`, see [below](#kubernetes). Default is `/ovirt-k8s-service-api` on the host of `url`. If omitted, the `OVIRT_KUBERNETES_URL` environment variable is used.
 * `headers` - (Optional) A bunch of key-value pairs as the headers of the HTTP connection. The headers will be sent along with each API request, and could be overwrote with the header values specified in individual request.
 
 ## legacy\_network
@@ -75,3 +76,13 @@ that runs next to the engine. They need version 2.1.0 or later. The provider con
 `password`: by default the service accepts users with the role `SuperUser` on the system.
 
 Load balancers and security groups for the instances need `legacy_network = false` as well.
+
+## Kubernetes
+
+[ovirt_kubernetes_cluster](resources/kubernetes_cluster.md), [ovirt_kubernetes_node_group](resources/kubernetes_node_group.md) and the
+other `ovirt_kubernetes_*` resources and data sources manage [ovirt-k8s-service](https://github.com/Ride7Thus/ovirt-k8s-service), a
+service that runs next to the engine and makes Kubernetes clusters of VMs. It needs `ovirt-autoscaling` and `ovirt-provider-ovn`. The
+provider connects to it only if they are used, with `username` and `password`: by default the service accepts users with the role
+`SuperUser` on the system.
+
+`ovirt_kubernetes_cluster` needs `legacy_network = false` as well.

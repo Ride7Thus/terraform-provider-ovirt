@@ -14,23 +14,24 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 
-	"github.com/ovirt/terraform-provider-ovirt/internal/autoscaling"
+	"github.com/ovirt/terraform-provider-ovirt/internal/service"
 )
 
-// fakeAutoscaling answers with replies by "METHOD path" and records the requests that
+// fakeService answers with replies by "METHOD path" and records the requests that
 // change something. A reply for several requests is a list, its last one stays.
-func fakeAutoscaling(t *testing.T, replies map[string][]string) (*providerContext, func() []string) {
+func fakeService(t *testing.T, replies map[string][]string) (*providerContext, func() []string) {
 	t.Helper()
 	var mu sync.Mutex
 	var requests []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v2/tokens" {
+		if strings.HasSuffix(r.URL.Path, "/tokens") {
 			fmt.Fprint(w, `{"token":"t"}`)
 			return
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		key := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/v2/")
+		// without the version of the API
+		key := r.Method + " " + r.URL.RequestURI()[len("/v2/"):]
 		if r.Method != http.MethodGet {
 			data, _ := io.ReadAll(r.Body)
 			requests = append(requests, strings.TrimSpace(key+" "+string(data)))
@@ -44,28 +45,43 @@ func fakeAutoscaling(t *testing.T, replies map[string][]string) (*providerContex
 		if len(list) > 1 {
 			replies[key] = list[1:]
 		}
-		fmt.Fprint(w, list[0])
+		// an answer other than success starts with its status
+		status, body := http.StatusOK, list[0]
+		if _, err := fmt.Sscanf(body, "%d {", &status); err == nil {
+			_, body, _ = strings.Cut(body, " ")
+		}
+		w.WriteHeader(status)
+		fmt.Fprint(w, body)
 	}))
 	t.Cleanup(server.Close)
-	return &providerContext{autoscaling: autoscaling.New(autoscaling.Config{URL: server.URL})}, func() []string {
+	c := &providerContext{
+		autoscaling: service.New(service.Config{Name: "ovirt-autoscaling", URL: server.URL, Version: "v2"}),
+		kubernetes:  service.New(service.Config{Name: "ovirt-k8s-service", URL: server.URL, Version: "v1"}),
+	}
+	return c, func() []string {
 		mu.Lock()
 		defer mu.Unlock()
 		return requests
 	}
 }
 
-// applyAutoscaling plans and applies like Terraform, prior is nil for a new object.
-func applyAutoscaling(t *testing.T, r *schema.Resource, prior *terraform.InstanceState, config map[string]interface{}) *terraform.InstanceState {
+// applyResource plans and applies like Terraform, prior is nil for a new object.
+func applyResource(t *testing.T, r *schema.Resource, prior *terraform.InstanceState, config map[string]interface{}) *terraform.InstanceState {
 	t.Helper()
-	diff, err := r.Diff(t.Context(), prior, terraform.NewResourceConfigRaw(config), nil)
+	return applyResourceWith(t, r, nil, prior, config)
+}
+
+func applyResourceWith(t *testing.T, r *schema.Resource, meta interface{}, prior *terraform.InstanceState, config map[string]interface{}) *terraform.InstanceState {
+	t.Helper()
+	diff, err := r.Diff(t.Context(), prior, terraform.NewResourceConfigRaw(config), meta)
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, diags := r.Apply(t.Context(), prior, diff, nil)
+	state, diags := r.Apply(t.Context(), prior, diff, meta)
 	if diags.HasError() {
 		t.Fatal(diags)
 	}
-	again, err := r.Diff(t.Context(), state, terraform.NewResourceConfigRaw(config), nil)
+	again, err := r.Diff(t.Context(), state, terraform.NewResourceConfigRaw(config), meta)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +125,7 @@ func TestLaunchTemplate(t *testing.T) {
 			"timezone":null,"regenerate_ssh_keys":null,"nic_configurations":[{"name":"eth0","boot_protocol":"dhcp","address":null,"netmask":null,"gateway":null,"on_boot":true}]},
 		"lifecycle_helper":true,"warnings":[]}`
 	const template = `{"id":"lt","name":"web","description":%s,"default_version":%d,"latest_version":%d}`
-	c, requests := fakeAutoscaling(t, map[string][]string{
+	c, requests := fakeService(t, map[string][]string{
 		"POST launch-templates":              {fmt.Sprintf(template, `"d"`, 1, 1)},
 		"GET launch-templates/lt":            {fmt.Sprintf(template, `"d"`, 1, 1), fmt.Sprintf(template, `"d"`, 1, 2), fmt.Sprintf(template, `null`, 2, 2)},
 		"GET launch-templates/lt/versions/1": {fmt.Sprintf(version, 1, "2")},
@@ -125,7 +141,7 @@ func TestLaunchTemplate(t *testing.T) {
 		"initialization": []interface{}{map[string]interface{}{"custom_script": "#cloud-config", "nic_configurations": []interface{}{map[string]interface{}{"name": "eth0"}}}},
 		"tags":           map[string]interface{}{"a": "b"},
 	}
-	state := applyAutoscaling(t, r, nil, config)
+	state := applyResource(t, r, nil, config)
 	delete(config, "cpu")
 	delete(config, "description")
 	diff, err := r.Diff(t.Context(), state, terraform.NewResourceConfigRaw(config), nil)
@@ -137,7 +153,7 @@ func TestLaunchTemplate(t *testing.T) {
 			t.Errorf("%s is not known after apply: %v", key, attribute)
 		}
 	}
-	state = applyAutoscaling(t, r, state, config)
+	state = applyResource(t, r, state, config)
 	if got := state.Attributes["latest_version"] + state.Attributes["default_version"]; got != "22" {
 		t.Errorf("got versions %s", got)
 	}
@@ -158,7 +174,7 @@ func TestAutoscalingGroup(t *testing.T) {
 	const nics = `[{"nic":"nic1","network_id":"n","security_group_ids":null}]`
 	before := fmt.Sprintf(fakeGroup, "1", 0, 0, `{"a":"b"}`, `{"min_healthy_percentage":0,"max_healthy_percentage":100}`, nics)
 	after := fmt.Sprintf(fakeGroup, "2", 1, 1, `{}`, `null`, `[]`)
-	c, requests := fakeAutoscaling(t, map[string][]string{
+	c, requests := fakeService(t, map[string][]string{
 		"POST groups":                      {before},
 		"GET groups/g":                     {before, after},
 		"PATCH groups/g":                   {after},
@@ -172,12 +188,12 @@ func TestAutoscalingGroup(t *testing.T) {
 		"network_interfaces":          []interface{}{map[string]interface{}{"nic": "nic1", "network_id": "n"}},
 		"instance_refresh":            []interface{}{map[string]interface{}{"max_healthy_percentage": 150, "auto_rollback": true}},
 	}
-	state := applyAutoscaling(t, r, nil, config)
+	state := applyResource(t, r, nil, config)
 	for _, key := range []string{"tags", "instance_maintenance_policy", "network_interfaces"} {
 		delete(config, key)
 	}
 	config["min_size"], config["launch_template_version"] = 1, "2"
-	applyAutoscaling(t, r, state, config)
+	applyResource(t, r, state, config)
 	checkRequests(t, requests(),
 		`POST groups {"name":"web","naming_template":"web","launch_template_id":"lt","launch_template_version":"1","cluster_configuration_profile_id":"cp",
 			"min_size":0,"max_size":3,"desired_capacity":0,"scaling_mode":"metrics","soft_scale_down_enabled":true,"tags":{"a":"b"},"termination_notice_seconds":0,
@@ -193,7 +209,7 @@ func TestAutoscalingGroup(t *testing.T) {
 // networks replace the instances.
 func TestAutoscalingGroupUpdateWithoutRefresh(t *testing.T) {
 	const nics = `[{"nic":"nic1","network_id":"n","security_group_ids":["b","a"]}]`
-	c, requests := fakeAutoscaling(t, map[string][]string{
+	c, requests := fakeService(t, map[string][]string{
 		"POST groups":    {`{"id":"g"}`},
 		"GET groups/g":   {fmt.Sprintf(fakeGroup, "1", 0, 2, `{}`, `null`, nics), fmt.Sprintf(fakeGroup, "1", 1, 2, `{}`, `null`, nics)},
 		"PATCH groups/g": {`{"id":"g"}`},
@@ -204,9 +220,9 @@ func TestAutoscalingGroupUpdateWithoutRefresh(t *testing.T) {
 		"min_size": 0, "max_size": 3, "termination_notice_seconds": 0, "instance_refresh": []interface{}{map[string]interface{}{}},
 		"network_interfaces": []interface{}{map[string]interface{}{"nic": "nic1", "network_id": "n", "security_group_ids": []interface{}{"a", "b"}}},
 	}
-	state := applyAutoscaling(t, r, nil, config)
+	state := applyResource(t, r, nil, config)
 	config["min_size"] = 1
-	applyAutoscaling(t, r, state, config)
+	applyResource(t, r, state, config)
 	if got := requests(); len(got) != 2 || !sameJSON(t, got[1], `PATCH groups/g {"min_size":1}`) {
 		t.Errorf("got %s", strings.Join(got, "\n"))
 	}
@@ -239,16 +255,16 @@ func TestAutoscalingGroupPlan(t *testing.T) {
 func TestAutoscalingNotificationTarget(t *testing.T) {
 	const target = `{"id":"t","name":"hook","type":"webhook","url":"http://a/","topic_arn":null,"region":null,"endpoint_url":null,"access_key_id":null,
 		"exchange":null,"routing_key":null,"verify_tls":true,"ca_file":null,"secret_set":true,"used_by":[]}`
-	c, requests := fakeAutoscaling(t, map[string][]string{
+	c, requests := fakeService(t, map[string][]string{
 		"POST notification-targets": {target}, "GET notification-targets/t": {target}, "PATCH notification-targets/t": {target}})
 	r := resourceOvirtAutoscalingNotificationTarget(c)
 	config := map[string]interface{}{"name": "hook", "type": "webhook", "url": "http://a/", "secret": "s"}
-	state := applyAutoscaling(t, r, nil, config)
+	state := applyResource(t, r, nil, config)
 	if state.Attributes["secret"] != "s" {
 		t.Errorf("the state has the secret %q", state.Attributes["secret"])
 	}
 	delete(config, "secret")
-	state = applyAutoscaling(t, r, state, config)
+	state = applyResource(t, r, state, config)
 	checkRequests(t, requests(),
 		`POST notification-targets {"name":"hook","type":"webhook","url":"http://a/","verify_tls":true,"secret":"s"}`,
 		// null would keep it
@@ -259,7 +275,7 @@ func TestAutoscalingNotificationTarget(t *testing.T) {
 }
 
 func TestAutoscalingPolicyIsGone(t *testing.T) {
-	c, _ := fakeAutoscaling(t, nil)
+	c, _ := fakeService(t, nil)
 	state, diags := resourceOvirtAutoscalingPolicy(c).RefreshWithoutUpgrade(t.Context(), &terraform.InstanceState{ID: "p"}, nil)
 	if diags.HasError() || state != nil {
 		t.Errorf("got %v, %v", state, diags)
@@ -269,9 +285,9 @@ func TestAutoscalingPolicyIsGone(t *testing.T) {
 func TestAutoscalingNotification(t *testing.T) {
 	const all = `[{"autoscaling_group_id":"g","notification_target_id":"other","events":[]},
 		{"autoscaling_group_id":"g","notification_target_id":"t","events":["autoscaling:EC2_INSTANCE_LAUNCH"]}]`
-	c, requests := fakeAutoscaling(t, map[string][]string{"PUT groups/g/notifications/t": {`{}`}, "GET groups/g/notifications": {all}})
+	c, requests := fakeService(t, map[string][]string{"PUT groups/g/notifications/t": {`{}`}, "GET groups/g/notifications": {all}})
 	r := resourceOvirtAutoscalingNotification(c)
-	state := applyAutoscaling(t, r, nil, map[string]interface{}{
+	state := applyResource(t, r, nil, map[string]interface{}{
 		"autoscaling_group_id": "g", "notification_target_id": "t", "events": []interface{}{"autoscaling:EC2_INSTANCE_LAUNCH"}})
 	if state.ID != "g:t" {
 		t.Errorf("got ID %s", state.ID)
@@ -280,7 +296,7 @@ func TestAutoscalingNotification(t *testing.T) {
 }
 
 func TestInstancesInService(t *testing.T) {
-	got := instancesInService([]autoscaling.Object{
+	got := instancesInService([]service.Object{
 		{"lifecycle_state": "InService", "health_status": "Healthy"},
 		{"lifecycle_state": "InService", "health_status": "Unhealthy"},
 		{"lifecycle_state": "InService:TerminationNotice", "health_status": "Healthy"},

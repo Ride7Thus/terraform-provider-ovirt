@@ -20,8 +20,8 @@ func main() {
 	flag.Parse()
 
 	plugin.Serve(&plugin.ServeOpts{
-		Debug:        debug,
-		ProviderAddr: "registry.terraform.io/ride7thus/ovirt",
-		ProviderFunc: ovirt.ProviderContext(),
+		Debug:            debug,
+		ProviderAddr:     "registry.terraform.io/ride7thus/ovirt",
+		GRPCProviderFunc: ovirt.Server,
 	})
 }

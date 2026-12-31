@@ -97,7 +97,7 @@ ovirt-provider-ovn behind it is temporary and is to be replaced by an own API, w
 
 ## Autoscaling
 
-Groups of VMs of `ovirt-autoscaling`. The resources use its own API, `internal/autoscaling` is the client.
+Groups of VMs of `ovirt-autoscaling`. The resources use its own API, `internal/service` is the client.
 
 | ID | Status | Function |
 |---|---|---|
@@ -106,3 +106,16 @@ Groups of VMs of `ovirt-autoscaling`. The resources use its own API, `internal/a
 | ASG-3 | done, engine | `ovirt_autoscaling_load_balancer_attachment`, networks and security groups of a group |
 | ASG-4 | done, engine | Instance refresh after a change of the launch template or of the networks |
 | ASG-5 | done, engine | Data sources of groups, instances, launch templates and notification targets |
+
+## Kubernetes
+
+Clusters of `ovirt-k8s-service`, with `internal/service` as the client. *mock* is the mock backend of its UI, which checks every request
+against the API.
+
+| ID | Status | Function |
+|---|---|---|
+| K8S-1 | done, engine | `ovirt_kubernetes_cluster`, `ovirt_kubernetes_node_group` |
+| K8S-2 | done, engine | Data sources of clusters, nodes, versions and backups |
+| K8S-3 | done, engine | Ephemeral resource `ovirt_kubernetes_kubeconfig` |
+| K8S-4 | done, engine | Upgrade of a cluster and its node groups to the next version of Kubernetes; autoscaling of a node group |
+| K8S-5 | done, mock | `ovirt_kubernetes_version`; upgrade to another image of the same version; a node group with an operating system of its own. The first two change the catalog of the service, so their tests need one that nobody shares |

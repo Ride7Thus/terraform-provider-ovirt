@@ -1,7 +1,7 @@
-// Package autoscaling is a client of ovirt-autoscaling, the service that keeps groups of
-// VMs at the capacity they need. It runs next to the engine and has users of its own API
-// log in with their account of the engine.
-package autoscaling
+// Package service is a client of the services that run next to the engine and have users of
+// their own APIs log in with their account of the engine: ovirt-autoscaling and
+// ovirt-k8s-service.
+package service
 
 import (
 	"bytes"
@@ -29,8 +29,10 @@ type (
 )
 
 type Config struct {
+	// Name is the one for messages.
+	Name string
 	// URL is the address without the version of the API.
-	URL                string
+	URL, Version       string
 	Username, Password string
 	TLS                *tls.Config
 }
@@ -44,78 +46,87 @@ type Client struct {
 	token string
 }
 
-// URLOfEngine returns where the Apache of the engine serves ovirt-autoscaling.
-func URLOfEngine(engine string) (string, error) {
+// URLOfEngine returns where the Apache of the engine serves a service.
+func URLOfEngine(engine, path string) (string, error) {
 	u, err := url.Parse(engine)
 	if err != nil {
 		return "", err
 	}
-	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/ovirt-autoscaling-api"}).String(), nil
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: path}).String(), nil
 }
 
 func New(config Config) *Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = config.TLS
 	config.URL = strings.TrimRight(config.URL, "/")
-	// a new launch template version is checked in the engine
+	// new objects are checked in the engine
 	return &Client{config: config, http: http.Client{Transport: transport, Timeout: 3 * time.Minute}}
 }
 
 // Error is an answer other than success.
 type Error struct {
-	Method, URL string
-	Status      int
+	Service, Method, URL string
+	Status               int
 	// Detail is empty if the answer is not one of the service.
 	Detail string
 }
 
 func (e *Error) Error() string {
 	if e.Detail == "" {
-		return fmt.Sprintf("%s %s: %d %s, is ovirt-autoscaling installed and running there?",
-			e.Method, e.URL, e.Status, http.StatusText(e.Status))
+		return fmt.Sprintf("%s %s: %d %s, is %s installed and running there?",
+			e.Method, e.URL, e.Status, http.StatusText(e.Status), e.Service)
 	}
-	return fmt.Sprintf("ovirt-autoscaling: %s (%d)", e.Detail, e.Status)
+	return fmt.Sprintf("%s: %s (%d)", e.Service, e.Detail, e.Status)
 }
 
 // Is tells a missing object from a missing service, for which the web server or the
 // service itself (an unknown path) answer 404 as well.
 func (e *Error) Is(target error) bool {
-	return target == ErrNotFound && e.Status == http.StatusNotFound && e.Detail != "" && e.Detail != "Not Found"
+	return target == ErrNotFound && e.Status == http.StatusNotFound && e.Detail != "" && !strings.EqualFold(e.Detail, "Not Found")
 }
 
 // Get reads an object, the path has the parts after the version of the API.
 func (c *Client) Get(ctx context.Context, path ...string) (Object, error) {
 	var object Object
-	return object, c.do(ctx, http.MethodGet, path, nil, &object)
+	return object, c.do(ctx, http.MethodGet, path, nil, nil, &object)
 }
 
 func (c *Client) List(ctx context.Context, path ...string) ([]Object, error) {
 	var objects []Object
-	return objects, c.do(ctx, http.MethodGet, path, nil, &objects)
+	return objects, c.do(ctx, http.MethodGet, path, nil, nil, &objects)
 }
 
+// Create makes an object, or starts something: then there may be no fields.
 func (c *Client) Create(ctx context.Context, fields Fields, path ...string) (Object, error) {
 	var object Object
-	return object, c.do(ctx, http.MethodPost, path, fields, &object)
+	if fields == nil {
+		return object, c.do(ctx, http.MethodPost, path, nil, nil, &object)
+	}
+	return object, c.do(ctx, http.MethodPost, path, nil, fields, &object)
 }
 
 // Update changes the given fields.
 func (c *Client) Update(ctx context.Context, fields Fields, path ...string) (Object, error) {
 	var object Object
-	return object, c.do(ctx, http.MethodPatch, path, fields, &object)
+	return object, c.do(ctx, http.MethodPatch, path, nil, fields, &object)
 }
 
 // Put creates or replaces an object.
 func (c *Client) Put(ctx context.Context, fields Fields, path ...string) (Object, error) {
 	var object Object
-	return object, c.do(ctx, http.MethodPut, path, fields, &object)
+	return object, c.do(ctx, http.MethodPut, path, nil, fields, &object)
 }
 
 func (c *Client) Delete(ctx context.Context, path ...string) error {
-	return c.do(ctx, http.MethodDelete, path, nil, nil)
+	return c.DeleteWith(ctx, nil, path...)
 }
 
-func (c *Client) do(ctx context.Context, method string, path []string, in, out interface{}) error {
+// DeleteWith deletes with parameters.
+func (c *Client) DeleteWith(ctx context.Context, query url.Values, path ...string) error {
+	return c.do(ctx, http.MethodDelete, path, query, nil, nil)
+}
+
+func (c *Client) do(ctx context.Context, method string, path []string, query url.Values, in, out interface{}) error {
 	escaped := make([]string, len(path))
 	for i, part := range path {
 		if part == "" {
@@ -123,7 +134,10 @@ func (c *Client) do(ctx context.Context, method string, path []string, in, out i
 		}
 		escaped[i] = url.PathEscape(part)
 	}
-	address := c.config.URL + "/v2/" + strings.Join(escaped, "/")
+	address := c.address(escaped...)
+	if len(query) > 0 {
+		address += "?" + query.Encode()
+	}
 	token, err := c.login(ctx, "")
 	if err != nil {
 		return err
@@ -140,6 +154,10 @@ func (c *Client) do(ctx context.Context, method string, path []string, in, out i
 	return err
 }
 
+func (c *Client) address(path ...string) string {
+	return c.config.URL + "/" + c.config.Version + "/" + strings.Join(path, "/")
+}
+
 // login returns the token, a new one if it is still the expired one.
 func (c *Client) login(ctx context.Context, expired string) (string, error) {
 	c.mu.Lock()
@@ -150,7 +168,7 @@ func (c *Client) login(ctx context.Context, expired string) (string, error) {
 	var answer struct {
 		Token string `json:"token"`
 	}
-	err := c.send(ctx, http.MethodPost, c.config.URL+"/v2/tokens", "",
+	err := c.send(ctx, http.MethodPost, c.address("tokens"), "",
 		Fields{"username": c.config.Username, "password": c.config.Password}, &answer)
 	if err != nil {
 		return "", fmt.Errorf("failed to log in: %w", err)
@@ -192,13 +210,13 @@ func (c *Client) send(ctx context.Context, method, address, token string, in, ou
 		return fmt.Errorf("%s %s: %w", method, address, err)
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return &Error{Method: method, URL: address, Status: response.StatusCode, Detail: detail(data)}
+		return &Error{Service: c.config.Name, Method: method, URL: address, Status: response.StatusCode, Detail: detail(data)}
 	}
 	if out == nil || len(data) == 0 {
 		return nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("%s %s: the answer is not one of ovirt-autoscaling: %w", method, address, err)
+		return fmt.Errorf("%s %s: the answer is not one of %s: %w", method, address, c.config.Name, err)
 	}
 	return nil
 }

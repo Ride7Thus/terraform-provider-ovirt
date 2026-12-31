@@ -16,11 +16,12 @@ import (
 	"os"
 	"sync"
 
+	"github.com/hashicorp/terraform-plugin-go/tfprotov5"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	ovirtsdk4 "github.com/ovirt/go-ovirt/v4"
 
-	"github.com/ovirt/terraform-provider-ovirt/internal/autoscaling"
 	"github.com/ovirt/terraform-provider-ovirt/internal/sdn"
+	"github.com/ovirt/terraform-provider-ovirt/internal/service"
 )
 
 type providerContext struct {
@@ -29,7 +30,9 @@ type providerContext struct {
 	tlsConfig *tls.Config
 	networks  networkProviders
 	// autoscaling connects to the service with the first request
-	autoscaling *autoscaling.Client
+	autoscaling *service.Client
+	// kubernetes connects to ovirt-k8s-service, with the first request as well
+	kubernetes *service.Client
 }
 
 func (c *providerContext) configure(d *schema.ResourceData) (interface{}, error) {
@@ -47,19 +50,33 @@ func (c *providerContext) configure(d *schema.ResourceData) (interface{}, error)
 	c.networks.legacy = d.Get("legacy_network").(bool)
 	c.networks.username, c.networks.password = d.Get("username").(string), d.Get("password").(string)
 	c.networks.backends = map[string]sdn.Backend{}
-	autoscalingURL := d.Get("autoscaling_url").(string)
-	if autoscalingURL == "" {
-		if autoscalingURL, err = autoscaling.URLOfEngine(d.Get("url").(string)); err != nil {
+	if c.autoscaling, err = c.newService(d, "autoscaling_url", "ovirt-autoscaling", "v2"); err != nil {
+		return nil, err
+	}
+	if c.kubernetes, err = c.newService(d, "kubernetes_url", "ovirt-k8s-service", "v1"); err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
+// newService returns the client of a service next to the engine, urlKey is the argument with
+// another address of it.
+func (c *providerContext) newService(d *schema.ResourceData, urlKey, name, version string) (*service.Client, error) {
+	address := d.Get(urlKey).(string)
+	if address == "" {
+		var err error
+		if address, err = service.URLOfEngine(d.Get("url").(string), "/"+name+"-api"); err != nil {
 			return nil, err
 		}
 	}
-	c.autoscaling = autoscaling.New(autoscaling.Config{
-		URL:      autoscalingURL,
+	return service.New(service.Config{
+		Name:     name,
+		URL:      address,
+		Version:  version,
 		Username: c.networks.username,
 		Password: c.networks.password,
 		TLS:      c.tlsConfig,
-	})
-	return conn, nil
+	}), nil
 }
 
 // newTLSConfig trusts the CAs of the system and the configured ones.
@@ -91,6 +108,12 @@ func ProviderContext() func() *schema.Provider {
 		semaphores: newSemaphoreProvider(),
 	}
 	return c.Provider
+}
+
+// Server returns the whole provider. The SDK alone has no ephemeral resources.
+func Server() tfprotov5.ProviderServer {
+	c := &providerContext{semaphores: newSemaphoreProvider()}
+	return c.server(c.Provider())
 }
 
 // Provider returns oVirt provider configuration
@@ -152,6 +175,12 @@ func (c *providerContext) Provider() *schema.Provider {
 				DefaultFunc: schema.EnvDefaultFunc("OVIRT_AUTOSCALING_URL", ""),
 				Description: "URL of ovirt-autoscaling, /ovirt-autoscaling-api of the engine if not set",
 			},
+			"kubernetes_url": {
+				Type:        schema.TypeString,
+				Optional:    true,
+				DefaultFunc: schema.EnvDefaultFunc("OVIRT_KUBERNETES_URL", ""),
+				Description: "URL of ovirt-k8s-service, /ovirt-k8s-service-api of the engine if not set",
+			},
 			"headers": {
 				Type:        schema.TypeMap,
 				Optional:    true,
@@ -195,6 +224,9 @@ func (c *providerContext) Provider() *schema.Provider {
 			"ovirt_autoscaling_notification":             resourceOvirtAutoscalingNotification(c),
 			"ovirt_autoscaling_notification_target":      resourceOvirtAutoscalingNotificationTarget(c),
 			"ovirt_autoscaling_load_balancer_attachment": resourceOvirtAutoscalingLoadBalancerAttachment(c),
+			"ovirt_kubernetes_version":                   resourceOvirtKubernetesVersion(c),
+			"ovirt_kubernetes_cluster":                   resourceOvirtKubernetesCluster(c),
+			"ovirt_kubernetes_node_group":                resourceOvirtKubernetesNodeGroup(c),
 		},
 		DataSourcesMap: map[string]*schema.Resource{
 			"ovirt_disks":                            dataSourceOvirtDisks(),
@@ -220,6 +252,10 @@ func (c *providerContext) Provider() *schema.Provider {
 			"ovirt_autoscaling_groups":               dataSourceOvirtAutoscalingGroups(c),
 			"ovirt_autoscaling_instances":            dataSourceOvirtAutoscalingInstances(c),
 			"ovirt_autoscaling_notification_targets": dataSourceOvirtAutoscalingNotificationTargets(c),
+			"ovirt_kubernetes_versions":              dataSourceOvirtKubernetesVersions(c),
+			"ovirt_kubernetes_clusters":              dataSourceOvirtKubernetesClusters(c),
+			"ovirt_kubernetes_backups":               dataSourceOvirtKubernetesBackups(c),
+			"ovirt_kubernetes_nodes":                 dataSourceOvirtKubernetesNodes(c),
 		},
 	}
 }

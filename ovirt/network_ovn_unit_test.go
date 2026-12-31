@@ -12,6 +12,31 @@ import (
 	"github.com/ovirt/terraform-provider-ovirt/internal/sdn"
 )
 
+// fakeEngine answers with the XML of a path. Without one there is no such object.
+func fakeEngine(t *testing.T, answer func(path string) string) *ovirtsdk4.Connection {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/sso/") {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"access_token":"t"}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		object := answer(r.URL.Path)
+		if object == "" {
+			w.WriteHeader(http.StatusNotFound)
+			object = `<fault><reason>Operation Failed</reason><detail>Entity not found</detail></fault>`
+		}
+		fmt.Fprint(w, object)
+	}))
+	t.Cleanup(server.Close)
+	conn, err := ovirtsdk4.NewConnectionBuilder().URL(server.URL + "/ovirt-engine/api").Username("u@internal").Password("p").Insecure(true).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
 // The engine has an OVN network once in every data center. Taking one for the other
 // must not replace a floating IP.
 func TestIsOtherNetwork(t *testing.T) {
@@ -23,25 +48,7 @@ func TestIsOtherNetwork(t *testing.T) {
 		"host": `<network id="host"><name>a</name></network>`,
 		"dc2":  `<network id="dc2"><name>a</name></network>`,
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/sso/") {
-			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"access_token":"t"}`)
-			return
-		}
-		w.Header().Set("Content-Type", "application/xml")
-		network, ok := networks[r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]]
-		if !ok {
-			w.WriteHeader(http.StatusNotFound)
-			network = `<fault><reason>Operation Failed</reason><detail>Entity not found</detail></fault>`
-		}
-		fmt.Fprint(w, network)
-	}))
-	defer server.Close()
-	conn, err := ovirtsdk4.NewConnectionBuilder().URL(server.URL + "/ovirt-engine/api").Username("u@internal").Password("p").Insecure(true).Build()
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := fakeEngine(t, func(path string) string { return networks[path[strings.LastIndex(path, "/")+1:]] })
 	for _, tc := range []struct {
 		before, after string
 		want          bool
