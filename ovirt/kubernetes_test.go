@@ -420,6 +420,15 @@ resource "ovirt_kubernetes_node_group" "g" {
   disk_size_gb          = 40
   upgrade_trigger       = ovirt_kubernetes_cluster.c.kubernetes_version
 }
+
+data "ovirt_kubernetes_backups" "d" {
+  kubernetes_cluster_id = ovirt_kubernetes_cluster.c.id
+  depends_on            = [ovirt_kubernetes_cluster.c]
+}
+
+output "way_back" {
+  value = join(",", [for b in data.ovirt_kubernetes_backups.d.backups : b.kubernetes_version if b.reason == "upgrade" && b.status == "AVAILABLE"])
+}
 `, name, version, system, ids[0], ids[1], ids[2])
 	}
 	const cluster, group = "ovirt_kubernetes_cluster.c", "ovirt_kubernetes_node_group.g"
@@ -439,10 +448,10 @@ resource "ovirt_kubernetes_node_group" "g" {
 		ProtoV5ProviderFactories: testAccServerFactories,
 		CheckDestroy:             testAccCheckKubernetesDestroy(t),
 		Steps: []resource.TestStep{
-			{Config: config(before), Check: check(before)},
-			{Config: config(after), Check: check(after)},
+			{Config: config(before), Check: resource.ComposeTestCheckFunc(check(before), resource.TestCheckOutput("way_back", ""))},
+			{Config: config(after), Check: resource.ComposeTestCheckFunc(check(after), resource.TestCheckOutput("way_back", before))},
 			// it can still be destroyed with this configuration
-			{Config: config(before), ExpectError: regexp.MustCompile("there is no way back")},
+			{Config: config(before), ExpectError: regexp.MustCompile("only the restore of a backup")},
 		},
 	})
 }

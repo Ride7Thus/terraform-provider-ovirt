@@ -160,7 +160,7 @@ func TestKubernetesClusterUpgradePlan(t *testing.T) {
 	config["kubernetes_version"] = "1.36"
 	state := applyResourceWith(t, r, conn, nil, config)
 	for _, tc := range []struct{ version, name, want string }{
-		{"1.35", "prod", "there is no way back to 1.35"},
+		{"1.35", "prod", "only the restore of a backup brings it back to 1.35"},
 		{"1.38", "prod", "one at a time"},
 		{"1.38", "other", ""},
 	} {
@@ -446,6 +446,25 @@ func TestKubernetesVersion(t *testing.T) {
 		`PUT kubernetes-versions/1.37/images/ubuntu-24.04 {"patch":"1.37.5","template_id":"u"}`,
 		`PATCH kubernetes-versions/1.37 {"default_os":"ubuntu-24.04","status":"deprecated"}`,
 		`DELETE kubernetes-versions/1.37/images/rocky-9`)
+}
+
+func TestKubernetesBackups(t *testing.T) {
+	c, _ := fakeService(t, map[string][]string{"GET clusters/c/backups": {`[
+		{"id":"b2","status":"CREATING","status_reason":"no space left on device","reason":"upgrade","kubernetes_version":"1.36","platform_version":"1.36.8",
+			"size_bytes":null,"user":null,"created_at":"2026-12-31T12:00:00Z","finished_at":null},
+		{"id":"b1","status":"AVAILABLE","status_reason":null,"reason":"user","kubernetes_version":"1.36","platform_version":"1.36.8",
+			"size_bytes":3145728,"user":"admin@internal","created_at":"2026-12-31T06:00:00Z","finished_at":"2026-12-31T06:00:09Z"}]`}})
+	r := dataSourceOvirtKubernetesBackups(c)
+	d := schema.TestResourceDataRaw(t, r.Schema, map[string]interface{}{"kubernetes_cluster_id": "c"})
+	if diags := r.ReadWithoutTimeout(t.Context(), d, nil); diags.HasError() {
+		t.Fatal(diags)
+	}
+	for key, want := range map[string]interface{}{"backups.#": 2, "backups.0.id": "b2", "backups.0.status_reason": "no space left on device",
+		"backups.0.size_bytes": 0, "backups.0.finished_at": "", "backups.1.size_bytes": 3145728, "backups.1.user": "admin@internal"} {
+		if got := d.Get(key); got != want {
+			t.Errorf("%s is %v, want %v", key, got, want)
+		}
+	}
 }
 
 func openKubeconfig(t *testing.T, server tfprotov5.ProviderServer, id string, ttl interface{}) (map[string]tftypes.Value, []*tfprotov5.Diagnostic) {

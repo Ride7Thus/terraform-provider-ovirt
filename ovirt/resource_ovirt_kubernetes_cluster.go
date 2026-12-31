@@ -195,7 +195,7 @@ func planKubernetesClusterUpgrade(_ context.Context, d *schema.ResourceDiff, _ i
 		before, after := d.GetChange(key)
 		switch step := kubernetesMinor(after) - kubernetesMinor(before); {
 		case step < 0:
-			return fmt.Errorf("%s: the cluster has %s, there is no way back to %s", key, before, after)
+			return fmt.Errorf("%s: the cluster has %s, only the restore of a backup brings it back to %s", key, before, after)
 		case step > 1:
 			return fmt.Errorf("%s: the cluster has %s, take the versions up to %s one at a time", key, before, after)
 		}

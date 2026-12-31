@@ -49,6 +49,18 @@ func dataSourceOvirtKubernetesVersions(c *providerContext) *schema.Resource {
 	), func(*schema.ResourceData) []string { return []string{"kubernetes-versions"} })
 }
 
+func dataSourceOvirtKubernetesBackups(c *providerContext) *schema.Resource {
+	return kubernetesList(c, "backups", "The backups of a Kubernetes cluster of ovirt-k8s-service, the newest first.",
+		map[string]*schema.Schema{"kubernetes_cluster_id": {Type: schema.TypeString, Required: true}},
+		mergeFields(
+			computedFields(schema.TypeString, "id", "status", "status_reason", "reason", "kubernetes_version", "platform_version",
+				"user", "created_at", "finished_at"),
+			computedFields(schema.TypeInt, "size_bytes"),
+		), func(d *schema.ResourceData) []string {
+			return []string{"clusters", d.Get("kubernetes_cluster_id").(string), "backups"}
+		})
+}
+
 func dataSourceOvirtKubernetesNodes(c *providerContext) *schema.Resource {
 	return kubernetesList(c, "nodes", "The nodes of a Kubernetes cluster of ovirt-k8s-service.",
 		map[string]*schema.Schema{"kubernetes_cluster_id": {Type: schema.TypeString, Required: true}},

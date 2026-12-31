@@ -60,10 +60,10 @@ If the creation fails, the next apply replaces the cluster. `deletion_protection
 
 ## Upgrade
 
-Another `kubernetes_version` upgrades the cluster in place, one minor version at a time. **There is no way back:** the plan fails for an
-older version, and for one that is not the next. Try the new version on another cluster first.
+Another `kubernetes_version` upgrades the cluster in place, one minor version at a time. The plan fails for an older version, and for one
+that is not the next. Try the new version on another cluster first: the way back is only the [restore of a backup](#backups).
 
-The control plane VM is replaced and its data moves to the new one. The Kubernetes API does not answer for some minutes meanwhile, the
+The service makes a backup first. Then the control plane VM is and its data moves to the new one. The Kubernetes API does not answer for some minutes meanwhile, the
 pods on the nodes go on. The node groups keep their version until they are [upgraded](kubernetes_node_group.md#upgrade), after the
 cluster. With the ID of the template as `upgrade_trigger` of both, one apply does everything in this order, and also follows newer
 images of the same version:
@@ -94,7 +94,16 @@ then. Without a newer image, nothing happens. Removing it upgrades nothing. Addi
 counts as a change.
 
 If the new VM does not come up, the apply ends with the reason the service gives. Put another image of the same version into the catalog
-and change `upgrade_trigger`.
+and change `upgrade_trigger`. If it is the backup that fails, see the documentation of the service.
+
+## Backups
+
+The service backs up all objects of the Kubernetes API by itself, but not the data on persistent volumes, see
+[ovirt_kubernetes_backups](../data-sources/kubernetes_backups.md). The backups are deleted with the cluster. Making one at any other time
+and the restore are actions of the service, in its UI or API, not of Terraform.
+
+A restore also brings back the version of Kubernetes the cluster had. Set `kubernetes_version` to it before the next apply, or that
+apply upgrades the cluster again.
 
 ## Attributes Reference
 
@@ -107,7 +116,7 @@ and change `upgrade_trigger`.
 * `autoscaling_group_id` - The ID of the [autoscaling group](autoscaling_group.md) of the control plane
 * `load_balancer_id` - The ID of the load balancer of the Kubernetes API
 * `floating_ip_id` - The ID of the floating IP of the Kubernetes API
-* `data_disk_id` - The ID of the disk with all data of the cluster. It outlives the VM of the control plane; the cluster is lost without it
+* `data_disk_id` - The ID of the disk with all data of the cluster. It outlives the VM of the control plane, only a restore brings another one
 
 These objects belong to the service, do not change them or manage them with Terraform. For access to the cluster see
 [ovirt_kubernetes_kubeconfig](../ephemeral-resources/kubernetes_kubeconfig.md).

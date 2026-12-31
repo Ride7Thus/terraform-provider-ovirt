@@ -254,6 +254,7 @@ func (c *providerContext) Provider() *schema.Provider {
 			"ovirt_autoscaling_notification_targets": dataSourceOvirtAutoscalingNotificationTargets(c),
 			"ovirt_kubernetes_versions":              dataSourceOvirtKubernetesVersions(c),
 			"ovirt_kubernetes_clusters":              dataSourceOvirtKubernetesClusters(c),
+			"ovirt_kubernetes_backups":               dataSourceOvirtKubernetesBackups(c),
 			"ovirt_kubernetes_nodes":                 dataSourceOvirtKubernetesNodes(c),
 		},
 	}
