@@ -33,7 +33,7 @@ it is deleted.
 * `network` - (Required) The network of the cluster. Changing this creates a new cluster.
   * `vnic_profile_id` - (Required) The ID of the vNIC profile of the nodes, one of the network of the subnet.
   * `subnet_id` - (Required) The ID of the `ovirt_subnet` of the nodes. It has to be connected to a router with an external network.
-  * `external_network_id` - (Required) The ID of the external `ovirt_network` of the router. The address of the Kubernetes API is a floating IP of it.
+  * `external_network_id` - (Required) The ID of the external `ovirt_network` of the router. The address of the Kubernetes API is a floating IP of it. If the network is in several data centers, any of its IDs will do.
   * `vip_subnet_id` - (Optional) The ID of the `ovirt_subnet` of the load balancer, behind the same router. The one of the nodes if not set.
   * `pod_cidr` - (Optional) The addresses of the pods, `/8` to `/24`. Default is `10.244.0.0/16`.
   * `service_cidr` - (Optional) The addresses of the services, `/12` to `/28`. Default is `10.96.0.0/12`.

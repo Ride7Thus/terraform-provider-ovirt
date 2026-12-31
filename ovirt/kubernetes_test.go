@@ -203,8 +203,8 @@ data "ovirt_kubernetes_clusters" "d" {
 			{
 				Config: config(true, `tags = { env = "test" }`, `
   min_size  = 1
-  cpu       = 1
-  memory_gb = 2
+  cpu       = 2
+  memory_gb = 3
   labels    = { pool = "one" }
   taints {
     key    = "dedicated"
@@ -223,13 +223,14 @@ data "ovirt_kubernetes_clusters" "d" {
 					resource.TestCheckResourceAttrWith(group, "id", same(&groupID)),
 				),
 			},
-			{ResourceName: cluster, ImportState: true, ImportStateVerify: true},
+			// the import cannot tell which data center the ID of the external network is from
+			{ResourceName: cluster, ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"network.0.external_network_id"}},
 			{ResourceName: group, ImportState: true, ImportStateVerify: true},
 			{
 				Config: config(false, "", `
   min_size  = 2
   cpu       = 2
-  memory_gb = 2`),
+  memory_gb = 4`),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(cluster, "tags.%", "0"),
 					resource.TestCheckResourceAttr(group, "status", "ACTIVE"),
@@ -244,7 +245,7 @@ data "ovirt_kubernetes_clusters" "d" {
   min_size     = 2
   desired_size = 2
   cpu          = 2
-  memory_gb    = 2
+  memory_gb    = 4
   autoscaling  = true`),
 				Check: resource.TestCheckResourceAttr(group, "autoscaling", "true"),
 			},
@@ -254,7 +255,7 @@ data "ovirt_kubernetes_clusters" "d" {
   min_size     = 3
   desired_size = 2
   cpu          = 2
-  memory_gb    = 2
+  memory_gb    = 4
   autoscaling  = true`),
 				Check: resource.TestCheckResourceAttr(group, "desired_size", "3"),
 			},
@@ -263,7 +264,7 @@ data "ovirt_kubernetes_clusters" "d" {
   min_size     = 1
   desired_size = 1
   cpu          = 2
-  memory_gb    = 2`),
+  memory_gb    = 4`),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(group, "autoscaling", "false"),
 					resource.TestCheckResourceAttr(group, "desired_size", "1"),
@@ -319,8 +320,8 @@ resource "ovirt_kubernetes_node_group" "one" {
   name                  = "one"
   min_size              = 1
   max_size              = 2
-  cpu                   = 1
-  memory_gb             = 2
+  cpu                   = 2
+  memory_gb             = 3
   disk_size_gb          = 40
   upgrade_trigger       = one([for i in ovirt_kubernetes_version.v.images : i.template_id if i.os == "tfacc-1"])
 }
@@ -331,8 +332,8 @@ resource "ovirt_kubernetes_node_group" "two" {
   os                    = "tfacc-2"
   min_size              = 1
   max_size              = 2
-  cpu                   = 1
-  memory_gb             = 2
+  cpu                   = 2
+  memory_gb             = 3
   disk_size_gb          = 40
 }
 `, name, releases[0][:strings.LastIndex(releases[0], ".")], releases[image], templates[image], values[0], values[1], values[2])
@@ -415,8 +416,8 @@ resource "ovirt_kubernetes_node_group" "g" {
   name                  = "workers"
   min_size              = 1
   max_size              = 2
-  cpu                   = 1
-  memory_gb             = 2
+  cpu                   = 2
+  memory_gb             = 3
   disk_size_gb          = 40
   upgrade_trigger       = ovirt_kubernetes_cluster.c.kubernetes_version
 }

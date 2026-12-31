@@ -53,6 +53,9 @@ func kubernetesClusterFields() map[string]*schema.Schema {
 		s.Type, s.ForceNew = schema.TypeString, true
 		return &s
 	}
+	// the engine has the network once in each data center: only another one in OVN makes a new cluster
+	external := network(schema.Schema{Required: true, Description: "ID of the external ovirt_network the address of the Kubernetes API is from"})
+	external.ForceNew = false
 	return map[string]*schema.Schema{
 		"name":               kubernetesNameSchema(),
 		"kubernetes_version": kubernetesMinorVersionSchema(),
@@ -91,7 +94,7 @@ func kubernetesClusterFields() map[string]*schema.Schema {
 				"vnic_profile_id":     network(schema.Schema{Required: true, Description: "ID of the ovirt_vnic_profile of the nodes"}),
 				"subnet_id":           network(schema.Schema{Required: true, Description: "ID of the ovirt_subnet of the nodes"}),
 				"vip_subnet_id":       network(schema.Schema{Optional: true, Description: "ID of the ovirt_subnet of the load balancer, the one of the nodes if not set"}),
-				"external_network_id": network(schema.Schema{Required: true, Description: "ID of the external ovirt_network the address of the Kubernetes API is from"}),
+				"external_network_id": external,
 				"pod_cidr":            network(schema.Schema{Optional: true, Default: "10.244.0.0/16", ValidateFunc: validation.IsCIDRNetwork(8, 24)}),
 				"service_cidr":        network(schema.Schema{Optional: true, Default: "10.96.0.0/12", ValidateFunc: validation.IsCIDRNetwork(12, 28)}),
 			}},
@@ -143,7 +146,7 @@ func resourceOvirtKubernetesCluster(c *providerContext) *schema.Resource {
 			Update: schema.DefaultTimeout(60 * time.Minute),
 			Delete: schema.DefaultTimeout(60 * time.Minute),
 		},
-		CustomizeDiff: customdiff.Sequence(c.requireExtendedNetwork("ovirt_kubernetes_cluster"), planKubernetesClusterUpgrade),
+		CustomizeDiff: customdiff.Sequence(c.requireExtendedNetwork("ovirt_kubernetes_cluster"), planKubernetesCluster),
 		Schema: mergeFields(kubernetesClusterFields(), kubernetesClusterAttributes(), kubernetesClusterResources(), map[string]*schema.Schema{
 			"network_provider_id": networkProviderIDSchema(),
 			"upgrade_trigger":     upgradeTriggerSchema("Another value replaces the control plane by one of the image the catalog has now, for example the ID of its template"),
@@ -179,19 +182,25 @@ func planUpgrade(d *schema.ResourceDiff, computed ...string) error {
 	return nil
 }
 
-// planKubernetesClusterUpgrade refuses a version the cluster cannot get. To replace the cluster
-// for it would delete everything in it.
-func planKubernetesClusterUpgrade(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
-	const key = "kubernetes_version"
+// planKubernetesCluster refuses a version the cluster cannot get. To replace the cluster for it
+// would delete everything in it.
+func planKubernetesCluster(_ context.Context, d *schema.ResourceDiff, meta interface{}) error {
+	const key, network = "kubernetes_version", "network.0.external_network_id"
 	if d.Id() == "" {
 		return nil
+	}
+	if other, err := getsOtherNetwork(d, network, meta); err != nil {
+		return err
+	} else if other {
+		return d.ForceNew(network)
 	}
 	known := d.NewValueKnown(key)
 	newVersion := !known || d.HasChange(key)
 	if !newVersion && d.NewValueKnown("upgrade_trigger") && !triggersUpgrade(d) {
 		return nil
 	}
-	if known && newVersion && !replacesKubernetesCluster(d) {
+	fields := mergeFields(kubernetesClusterFields(), map[string]*schema.Schema{"network_provider_id": networkProviderIDSchema()})
+	if known && newVersion && !replaces(d, "", fields) {
 		before, after := d.GetChange(key)
 		switch step := kubernetesMinor(after) - kubernetesMinor(before); {
 		case step < 0:
@@ -203,10 +212,14 @@ func planKubernetesClusterUpgrade(_ context.Context, d *schema.ResourceDiff, _ i
 	return planUpgrade(d, "platform_version", "upgrade_available")
 }
 
-// replacesKubernetesCluster tells whether there will be a new cluster, which can have any version.
-func replacesKubernetesCluster(d *schema.ResourceDiff) bool {
-	for key, field := range mergeFields(kubernetesClusterFields(), map[string]*schema.Schema{"network_provider_id": networkProviderIDSchema()}) {
-		if field.ForceNew && hasChange(d, key, field) {
+// replaces tells whether a change of one of the fields makes a new object.
+func replaces(d *schema.ResourceDiff, prefix string, fields map[string]*schema.Schema) bool {
+	for key, field := range fields {
+		if isBlock(field) {
+			if replaces(d, prefix+key+".0.", field.Elem.(*schema.Resource).Schema) {
+				return true
+			}
+		} else if field.ForceNew && d.HasChange(prefix+key) {
 			return true
 		}
 	}
@@ -291,6 +304,8 @@ func (c *providerContext) resourceOvirtKubernetesClusterUpdate(ctx context.Conte
 	changes := changedFields(d, kubernetesClusterFields())
 	version, newVersion := changes["kubernetes_version"]
 	delete(changes, "kubernetes_version")
+	// it is the same one, in another data center
+	delete(changes, "network")
 	// delete_volumes alone is nothing for the service
 	if len(changes) > 0 {
 		if _, err := c.kubernetes.Update(ctx, changes, "clusters", d.Id()); err != nil {

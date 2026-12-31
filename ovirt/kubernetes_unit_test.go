@@ -47,16 +47,22 @@ func (f *fakeOVN) NetworksByName(_ context.Context, name string) ([]sdn.Network,
 	return []sdn.Network{{ID: "ovn-e", Name: name}}, nil
 }
 
-// useFakeOVN gives the provider an engine that knows the network as "e".
+// useFakeOVN gives the provider an engine that knows the network as "e", and as "e2" in another data
+// center. The network "other" is another one.
 func useFakeOVN(t *testing.T, c *providerContext) (*fakeOVN, *ovirtsdk4.Connection) {
 	t.Helper()
 	const network = `<network id="e"><name>external</name><external_provider id="p"/></network>`
+	const second = `<network id="e2"><name>external</name><external_provider id="p"/></network>`
 	conn := fakeEngine(t, func(path string) string {
 		switch {
 		case strings.HasSuffix(path, "/networks/e"):
 			return network
+		case strings.HasSuffix(path, "/networks/e2"):
+			return second
+		case strings.HasSuffix(path, "/networks/other"):
+			return `<network id="other"><name>other</name><external_provider id="p"/></network>`
 		case strings.HasSuffix(path, "/networks"):
-			return "<networks>" + network + "</networks>"
+			return "<networks>" + network + second + "</networks>"
 		case strings.HasSuffix(path, "/openstacknetworkproviders"):
 			return `<openstack_network_providers><openstack_network_provider id="p"><name>ovn</name></openstack_network_provider></openstack_network_providers>`
 		}
@@ -172,6 +178,38 @@ func TestKubernetesClusterUpgradePlan(t *testing.T) {
 		if err == nil && !diff.RequiresNew() {
 			t.Errorf("another name does not replace the cluster: %v", diff)
 		}
+	}
+}
+
+// After an import the state may have the ID from another data center than the configuration.
+func TestKubernetesClusterExternalNetwork(t *testing.T) {
+	c, requests := fakeService(t, map[string][]string{"POST clusters": {fakeClusterOf("1.37")}, "GET clusters/c": {fakeClusterOf("1.37")}})
+	_, conn := useFakeOVN(t, c)
+	r := resourceOvirtKubernetesCluster(c)
+	config := fakeClusterConfig()
+	state := applyResourceWith(t, r, conn, nil, config)
+	network := config["network"].([]interface{})[0].(map[string]interface{})
+	network["external_network_id"] = "e2"
+	diff, err := r.Diff(t.Context(), state, terraform.NewResourceConfigRaw(config), conn)
+	if err != nil || diff.RequiresNew() {
+		t.Fatalf("the same network replaces the cluster: %v, %v", diff, err)
+	}
+	state = applyResourceWith(t, r, conn, state, config)
+	if got := state.Attributes["network.0.external_network_id"]; got != "e2" {
+		t.Errorf("the external network is %q", got)
+	}
+	if got := requests(); len(got) != 1 {
+		t.Errorf("got %s", strings.Join(got, "\n"))
+	}
+	for key, value := range map[string]string{"external_network_id": "other", "subnet_id": "other"} {
+		before := network[key]
+		network[key] = value
+		// a new cluster can have any version
+		config["kubernetes_version"] = "1.36"
+		if diff, err = r.Diff(t.Context(), state, terraform.NewResourceConfigRaw(config), conn); err != nil || !diff.RequiresNew() {
+			t.Errorf("another %s does not replace the cluster: %v, %v", key, diff, err)
+		}
+		network[key] = before
 	}
 }
 

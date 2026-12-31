@@ -344,18 +344,23 @@ func isOtherNetwork(conn *ovirtsdk4.Connection, before, after string) (bool, err
 // ifOtherNetwork calls f if the network in OVN changes in a resource that exists.
 func ifOtherNetwork(key string, f func(d *schema.ResourceDiff) error) schema.CustomizeDiffFunc {
 	return func(_ context.Context, d *schema.ResourceDiff, meta interface{}) error {
-		if d.Id() == "" || !d.HasChange(key) {
-			return nil
-		}
-		if d.NewValueKnown(key) {
-			before, after := d.GetChange(key)
-			other, err := isOtherNetwork(meta.(*ovirtsdk4.Connection), before.(string), after.(string))
-			if err != nil || !other {
-				return err
-			}
+		other, err := getsOtherNetwork(d, key, meta)
+		if err != nil || !other {
+			return err
 		}
 		return f(d)
 	}
+}
+
+func getsOtherNetwork(d *schema.ResourceDiff, key string, meta interface{}) (bool, error) {
+	if d.Id() == "" || !d.HasChange(key) {
+		return false, nil
+	}
+	if !d.NewValueKnown(key) {
+		return true, nil
+	}
+	before, after := d.GetChange(key)
+	return isOtherNetwork(meta.(*ovirtsdk4.Connection), before.(string), after.(string))
 }
 
 // findExternalNetworks returns the IDs of the network in all data centers.
