@@ -110,12 +110,12 @@ Groups of VMs of `ovirt-autoscaling`. The resources use its own API, `internal/s
 ## Kubernetes
 
 Clusters of `ovirt-k8s-service`, with `internal/service` as the client. *mock* is the mock backend of its UI, which checks every request
-against the API: there is no engine with the service to test on yet.
+against the API.
 
 | ID | Status | Function |
 |---|---|---|
-| K8S-1 | done, mock | `ovirt_kubernetes_cluster`, `ovirt_kubernetes_node_group`, `ovirt_kubernetes_version` |
-| K8S-2 | done, mock | Data sources of clusters, nodes, versions and backups |
-| K8S-3 | done, mock | Ephemeral resource `ovirt_kubernetes_kubeconfig` |
-| K8S-4 | done, mock | Upgrade of a cluster; operating system, upgrade and autoscaling of a node group |
-| K8S-5 | open | Tests on an engine |
+| K8S-1 | done, engine | `ovirt_kubernetes_cluster`, `ovirt_kubernetes_node_group` |
+| K8S-2 | done, engine | Data sources of clusters, nodes, versions and backups |
+| K8S-3 | done, engine | Ephemeral resource `ovirt_kubernetes_kubeconfig` |
+| K8S-4 | done, engine | Upgrade of a cluster and its node groups to the next version of Kubernetes; autoscaling of a node group |
+| K8S-5 | done, mock | `ovirt_kubernetes_version`; upgrade to another image of the same version; a node group with an operating system of its own. The first two change the catalog of the service, so their tests need one that nobody shares |
